@@ -1454,8 +1454,8 @@
     return coarse || innerWidth <= 620;
   }
   function vqDefaultQ(){
-    /* 默认档位：手机 480p、桌面 720p；手动选择优先 */
-    return vqIsMobile() ? '480' : '720';
+    /* 默认档位：手机 480p、电脑 1080p；手动选择优先 */
+    return vqIsMobile() ? '480' : '1080';
   }
   function hlsConfigFor(q){
     /* 预缓冲按档位：360p 120s / 480p 90s / 720p 60s / 1080p 45s，快进到已转码区间不卡顿 */
