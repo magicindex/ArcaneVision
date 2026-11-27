@@ -318,23 +318,28 @@
     opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s;z-index:5}
   .openwin .vbar button[data-tip]:hover::after{opacity:1;visibility:visible}
   .openwin .vbar #vtime{font-size:11.5px;color:#dbe8f8;white-space:nowrap;font-variant-numeric:tabular-nums}
-  .openwin .vbar #vbuf{font-size:10.5px;color:#8fd8d0;white-space:nowrap;opacity:.85}
-  .openwin .vbar #vbuf:empty{display:none}
   .openwin .vbar #vquality{font-size:11px;padding:4px 8px;min-width:46px;white-space:nowrap;font-variant-numeric:tabular-nums}
-  html[data-theme="light"] .openwin .vbar #vbuf{color:#0f766e}
   .openwin .vbar input[type=range]{accent-color:#59d3c8;height:16px;min-width:60px;background:transparent;-webkit-appearance:none;appearance:none}
   .openwin .vbar .vseek-wrap{flex:1;min-width:60px;position:relative;display:flex;align-items:center}
-  .openwin .vbar .vseek-buf{position:absolute;left:0;top:50%;transform:translateY(-50%);height:6px;border-radius:3px;
-    background:rgba(94,234,212,.62);pointer-events:none;width:0;z-index:0;transition:width .18s linear}
-  html[data-theme="light"] .openwin .vbar .vseek-buf{background:rgba(15,156,140,.48)}
-  .openwin .vbar #vseek{flex:1;width:100%;min-width:0;position:relative;z-index:1}
-  .openwin .vbar #vseek::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:rgba(255,255,255,.16)}
+  .openwin .vbar .vseek-track,.openwin .vbar .vseek-buf,.openwin .vbar .vseek-play{position:absolute;left:0;top:50%;
+    transform:translateY(-50%);height:6px;border-radius:3px;pointer-events:none}
+  .openwin .vbar .vseek-track{width:100%;background:rgba(255,255,255,.20);z-index:0}
+  /* 已缓冲区间：高亮薄荷青 + 光晕，和已播放段拉开明度差，暗色背景下一眼可辨 */
+  .openwin .vbar .vseek-buf{width:0;background:linear-gradient(90deg,rgba(163,255,245,.99),rgba(94,234,212,.97));
+    box-shadow:0 0 8px rgba(94,234,212,.65);z-index:1;transition:width .15s linear}
+  .openwin .vbar .vseek-play{width:0;background:#2fb6aa;z-index:2;transition:width .15s linear}
+  .openwin .vbar #vseek{flex:1;width:100%;min-width:0;position:relative;z-index:3}
+  .openwin .vbar #vseek::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:transparent}
   .openwin .vbar #vseek::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;margin-top:-3px;border-radius:50%;
-    background:#59d3c8;box-shadow:0 0 6px rgba(89,211,200,.55)}
-  .openwin .vbar #vseek::-moz-range-track{height:6px;border-radius:3px;background:rgba(255,255,255,.16)}
-  .openwin .vbar #vseek::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;background:#59d3c8}
-  html[data-theme="light"] .openwin .vbar #vseek::-webkit-slider-runnable-track{background:rgba(15,23,42,.14)}
-  html[data-theme="light"] .openwin .vbar #vseek::-moz-range-track{background:rgba(15,23,42,.14)}
+    background:#9dfbf1;box-shadow:0 0 9px rgba(125,243,230,.95)}
+  .openwin .vbar #vseek::-moz-range-track{height:6px;border-radius:3px;background:transparent}
+  .openwin .vbar #vseek::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;background:#9dfbf1;box-shadow:0 0 9px rgba(125,243,230,.95)}
+  html[data-theme="light"] .openwin .vbar .vseek-track{background:rgba(15,23,42,.16)}
+  html[data-theme="light"] .openwin .vbar .vseek-buf{background:linear-gradient(90deg,rgba(94,234,212,.96),rgba(13,148,136,.9));
+    box-shadow:0 0 7px rgba(13,148,136,.4)}
+  html[data-theme="light"] .openwin .vbar .vseek-play{background:#0a5c55}
+  html[data-theme="light"] .openwin .vbar #vseek::-webkit-slider-thumb{background:#0f9c8c;box-shadow:0 0 7px rgba(13,148,136,.55)}
+  html[data-theme="light"] .openwin .vbar #vseek::-moz-range-thumb{background:#0f9c8c;box-shadow:0 0 7px rgba(13,148,136,.55)}
   .openwin .vbar #vvol{width:68px;flex:none}
   .openwin #vorient{position:absolute;right:8px;bottom:calc(64px + env(safe-area-inset-bottom));z-index:6;
     width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
@@ -357,7 +362,6 @@
   .openwin .vbar.compact #vvol{display:none}
   .openwin .vbar.compact #vmute[data-tip]::after{left:auto;right:0;transform:none}
   .openwin .vbar.compact #vtime{font-size:10.5px}
-  .openwin .vbar.compact #vbuf{display:none}
   .openwin .vbar.compact #vquality{font-size:10.5px;min-width:0;padding:3px 7px}
   .openwin .vbar.compact .vseek-wrap{min-width:56px;width:min(22vw,140px);flex:none}
   .openwin .vbar.dragging{cursor:grabbing;user-select:none;transition:none}
@@ -365,6 +369,12 @@
     font-size:11px;color:#dbe8f8;background:rgba(8,14,24,.62);border:1px solid rgba(160,190,230,.2);
     border-radius:999px;padding:4px 12px;opacity:0;transition:opacity .16s;pointer-events:none;white-space:nowrap}
   .openwin #videoview.ctrlon #vhint{opacity:.9}
+  .openwin #vspin{position:absolute;left:50%;top:50%;width:38px;height:38px;margin:-19px 0 0 -19px;z-index:4;
+    border-radius:50%;border:3px solid rgba(255,255,255,.18);border-top-color:#9dfbf1;
+    box-shadow:0 2px 14px rgba(0,0,0,.35);pointer-events:none;display:none;animation:xvspin .85s linear infinite}
+  .openwin #videoview.busy #vspin{display:block}
+  @keyframes xvspin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.openwin #vspin{animation-duration:2.4s}}
   .openwin #vrate{position:absolute;right:12px;top:calc(9px + env(safe-area-inset-top));z-index:5;
     padding:0;border:0;border-radius:0;font-size:11px;font-weight:600;line-height:1;color:#fff;
     background:none;box-shadow:none;text-shadow:0 1px 4px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.9);
@@ -378,7 +388,6 @@
   .openwin #videoview.fs.ctrlon #vexitfull{display:flex}
   @media(max-width:620px),(pointer:coarse){
     .openwin .vbar #vvol{display:none}
-    .openwin .vbar #vbuf{display:none}
     .openwin .vbar #vfull{display:none}
     .openwin .vbar{gap:6px}
     .openwin .vbar .vseek-wrap{min-width:50px}
@@ -1143,10 +1152,11 @@
     '<span id="pgcount">– / –</span><button id="pgnext">›</button><span class="sp"></span>' +
     '<button id="pgfit">适应宽度</button><button id="pgall">显示全部</button><button id="pgout">−</button>' +
     '<button id="pgin">+</button></div><div class="ppages" id="ppages"></div></div>' +
-    '<div id="videoview"><div id="vstage"><video id="vvideo" playsinline webkit-playsinline preload="metadata" tabindex="0" disablepictureinpicture></video><canvas id="vcanvas"></canvas>' +
+    '<div id="videoview"><div id="vstage"><video id="vvideo" playsinline webkit-playsinline preload="metadata" tabindex="0" disablepictureinpicture></video><canvas id="vcanvas"></canvas><div id="vspin" aria-hidden="true"></div>' +
     '<div class="vbar"><button id="vplay" type="button" aria-label="播放或暂停">▶</button>' +
-    '<span id="vtime">0:00 / 0:00</span><span id="vbuf" aria-live="polite"></span>' +
-    '<div class="vseek-wrap"><div class="vseek-buf" id="vseekBuf"></div>' +
+    '<span id="vtime">0:00 / 0:00</span>' +
+    '<div class="vseek-wrap"><div class="vseek-track"></div><div class="vseek-buf" id="vseekBuf"></div>' +
+    '<div class="vseek-play" id="vseekPlay"></div>' +
     '<input id="vseek" type="range" min="0" max="1000" value="0" step="1" aria-label="播放进度"></div>' +
     '<button id="vcompact" type="button" aria-label="切换胶囊控制条" data-tip="切换胶囊控制条"></button>' +
     '<button id="vquality" type="button" aria-label="画质" data-tip="画质：自动（点击切换）">自动</button>' +
@@ -1277,6 +1287,7 @@
   const vctx = vcanvas ? vcanvas.getContext('2d') : null;
   let vdrawRaf = 0;
   let vTranscode = null, vSeekDragging = false, vHls = null, vTranscodeSeekTarget = 0;
+  let vProbeDuration = 0;
   let vHlsSid = '', vHlsGuard = 0, vHlsPlayed = false, vHlsFalling = false, vHlsProgress = false;
   let vStallTimer = 0, vStallRetry = 0, vStallActive = false, vPlaybackStarted = false;
   let vLastDowngradeAt = 0;
@@ -1366,6 +1377,7 @@
   const vtime = openwin.querySelector('#vtime');
   const vseek = openwin.querySelector('#vseek');
   const vseekBuf = openwin.querySelector('#vseekBuf');
+  const vseekPlay = openwin.querySelector('#vseekPlay');
   const vmute = openwin.querySelector('#vmute');
   const vvol = openwin.querySelector('#vvol');
   const ICON_VOL_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg>';
@@ -1373,7 +1385,6 @@
   const ICON_CAPSULE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="7.2" width="17.6" height="9.6" rx="4.8"/><rect x="6.2" y="9.6" width="4.2" height="4.8" rx="2.1"/></svg>';
   const vfull = openwin.querySelector('#vfull');
   const vquality = openwin.querySelector('#vquality');
-  const vbuf = openwin.querySelector('#vbuf');
   const vorient = openwin.querySelector('#vorient');
   const vexitfull = openwin.querySelector('#vexitfull');
   const ICON_ROTATE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10 18h4M4 7a8 8 0 0 0 0 10M20 7a8 8 0 0 1 0 10"/></svg>';
@@ -1428,13 +1439,11 @@
     const cur = videoFileTime();
     let dur = tc && tc.duration > 0 ? tc.duration : vvideo.duration;
     if (!isFinite(dur) || dur <= 0) dur = 0;
-    vtime.textContent = fmtVideoTime(cur) + ' / ' + fmtVideoTime(dur);
-    if (isFinite(dur) && dur > 0) {
-      vseek.disabled = false;
-      if (!vSeekDragging) vseek.value = String(Math.min(1000, Math.round(cur / dur * 1000)));
-    } else {
-      vseek.disabled = true;
+    if (!vSeekDragging) {
+      vtime.textContent = fmtVideoTime(cur) + ' / ' + fmtVideoTime(dur);
+      if (dur > 0) vseek.value = String(Math.min(1000, Math.round(cur / dur * 1000)));
     }
+    vseek.disabled = !(dur > 0);
   }
   function videoSyncPlay(){
     vplay.textContent = vvideo.paused ? '▶' : '❚❚';
@@ -1455,6 +1464,7 @@
       enableWorker: true,
       lowLatencyMode: false,
       startFragPrefetch: true,
+      startPosition: 0,
       backBufferLength: 30,
       maxBufferLength: pre,
       maxMaxBufferLength: pre * 2,
@@ -1496,26 +1506,29 @@
     return 0;
   }
   function videoSyncBuffer(){
-    if (!vbuf) return;
-    if (!videoView.classList.contains('on') || vvideo.paused || vvideo.ended) { vbuf.textContent = ''; return; }
-    const ahead = videoBufferAhead();
-    if (ahead >= 1) vbuf.textContent = '缓冲 ' + Math.round(ahead) + 's';
-    else if (vvideo.readyState < 3) vbuf.textContent = '缓冲中…';
-    else vbuf.textContent = '';
+    if (!videoView.classList.contains('on')) { videoView.classList.remove('busy'); return; }
+    /* 不再在控制条上显示缓冲秒数：起播/卡顿时只在画面中央转一个小菊花 */
+    const busy = !vvideo.paused && !vvideo.ended && (videoBufferAhead() < 0.5 || vvideo.readyState < 3);
+    videoView.classList.toggle('busy', busy);
   }
   function videoSyncSeekBuffer(){
-    if (!vseekBuf) return;
     const tc = vTranscode;
     const dur = tc && tc.duration > 0 ? tc.duration : vvideo.duration;
-    if (!isFinite(dur) || dur <= 0) { vseekBuf.style.width = '0%'; return; }
+    if (!isFinite(dur) || dur <= 0) {
+      if (vseekBuf) vseekBuf.style.width = '0%';
+      if (vseekPlay) vseekPlay.style.width = '0%';
+      return;
+    }
     const off = tc ? (tc.start || 0) : 0;
     let maxEnd = 0;
     try {
       const b = vvideo.buffered;
       for (let i = 0; i < b.length; i++) maxEnd = Math.max(maxEnd, b.end(i));
     } catch (e) {}
-    const pct = Math.max(0, Math.min(100, (off + maxEnd) / dur * 100));
-    vseekBuf.style.width = pct.toFixed(2) + '%';
+    if (vseekBuf) vseekBuf.style.width = Math.max(0, Math.min(100, (off + maxEnd) / dur * 100)).toFixed(2) + '%';
+    let cur = videoFileTime();
+    if (vSeekDragging) cur = dur * (Number(vseek.value) / 1000);
+    if (vseekPlay) vseekPlay.style.width = Math.max(0, Math.min(100, cur / dur * 100)).toFixed(2) + '%';
   }
   function videoStallEnd(){
     clearTimeout(vStallTimer); vStallTimer = 0;
@@ -1682,6 +1695,15 @@
     videoSyncTime();
     videoShowControls();
   }
+  function videoHlsProducedEnd(){
+    try {
+      const lv = vHls && vHls.levels && vHls.levels[0];
+      const fr = lv && lv.details && lv.details.fragments;
+      if (!fr || !fr.length) return -1;
+      const f = fr[fr.length - 1];
+      return (f.start || 0) + (f.duration || 0);
+    } catch (e) { return -1; }
+  }
   function videoHlsSeek(target){
     const tc = vTranscode;
     if (!tc) return;
@@ -1695,8 +1717,15 @@
       openTranscode(tc.path, tc.why, T, tc.q);
       return;
     }
+    /* 跳到还没转到的位置时，与其在旧会话里干等，不如从目标处重开一块并行转码 */
+    const produced = videoHlsProducedEnd();
+    if (produced > 0 && rel > produced + 2) {
+      say('已从 ' + fmtVideoTime(T) + ' 继续转码播放');
+      openTranscode(tc.path, tc.why, T, tc.q);
+      return;
+    }
     try { vvideo.currentTime = rel; } catch (e) {}
-    videoSyncTime(); videoShowControls();
+    videoSyncTime(); videoSyncSeekBuffer(); videoShowControls();
   }
   function videoTranscodeSeek(target){
     if (!vTranscode) return;
@@ -1719,6 +1748,9 @@
     clearTimeout(vCanvasProbeTimer); vCanvasProbeTimer = 0;
     vCanvasFail = false; vCanvasProbeMiss = 0; vCanvasProbeOk = 0;
     if (vseekBuf) vseekBuf.style.width = '0%';
+    if (vseekPlay) vseekPlay.style.width = '0%';
+    videoView.classList.remove('busy');
+    vProbeDuration = 0;
     vStopLongPress(true);
     try { vvideo.playbackRate = 1; } catch (e) {}
     if (vrate) vrate.classList.remove('on');
@@ -1955,14 +1987,18 @@
   vvideo.addEventListener('ended', () => { videoSyncPlay(); videoShowControls(); });
   vvideo.addEventListener('timeupdate', videoSyncTime);
   vvideo.addEventListener('timeupdate', () => { videoSyncBuffer(); videoSyncSeekBuffer(); });
+  ['loadedmetadata', 'canplay', 'playing', 'pause', 'waiting', 'seeking', 'seeked'].forEach(ev =>
+    vvideo.addEventListener(ev, videoSyncSeekBuffer));
   vvideo.addEventListener('loadedmetadata', () => { videoSyncTime(); videoShowControls(); });
   vseek.addEventListener('input', () => {
     const tc = vTranscode;
     const dur = tc && tc.duration > 0 ? tc.duration : vvideo.duration;
     if (!isFinite(dur) || dur <= 0) return;
     if (tc && tc.hls) {
+      vSeekDragging = true;
       vTranscodeSeekTarget = dur * (Number(vseek.value) / 1000);
       vtime.textContent = fmtVideoTime(vTranscodeSeekTarget) + ' / ' + fmtVideoTime(dur);
+      videoSyncSeekBuffer();
       return;
     }
     if (tc) {
@@ -1976,9 +2012,10 @@
   });
   vseek.addEventListener('change', () => {
     const tc = vTranscode;
+    vSeekDragging = false;
+    videoSyncSeekBuffer();
     if (!tc) return;
     const dur = tc.duration > 0 ? tc.duration : 0;
-    vSeekDragging = false;
     if (tc.hls && dur > 0) {
       videoHlsSeek(dur * (Number(vseek.value) / 1000));
       return;
@@ -2308,13 +2345,15 @@
   }
   // 浏览器解不了的音轨/编码/容器，自动改用内置转码
   async function mediaNeedsTranscode(p){
+    vProbeDuration = 0;
     const ext = extOf(p);
     const cat = catOfExt(ext);
     if (cat !== 'video' && cat !== 'audio') return null;
     /* 浏览器对 MKV/AVI/WMV/FLV 等容器没有稳定支持，即使内部是 H.264 也不能直接塞给 <video>。 */
     const badContainer = ['mkv','avi','wmv','flv','ts','m2ts','rmvb','3gp'].includes(ext);
     const info = await probeMedia(p);
-    if (!info || !info.ok) return badContainer ? (ext.toUpperCase() + ' 容器') : null;
+    if (!info || !info.ok) { vProbeDuration = 0; return badContainer ? (ext.toUpperCase() + ' 容器') : null; }
+    vProbeDuration = Number(info.duration) > 0 ? Number(info.duration) : 0;
     const badA = info.audio && !BS_AUDIO.includes((info.audio || '').toLowerCase());
     const badV = info.video && !BS_VIDEO.includes((info.video || '').toLowerCase());
     const deep = (info.pix || '').indexOf('10') >= 0 || (info.pix || '').indexOf('12') >= 0;
@@ -2349,6 +2388,7 @@
     if (durLimit > 0 && at > durLimit - 1) at = Math.max(0, durLimit - 1);
     const Q = (q && VQ_LEVELS.includes(String(q))) ? String(q) : vqStartQ();
     let hlsOk = false;
+    const durHint = durLimit > 0 ? durLimit : (vProbeDuration > 0 ? vProbeDuration : 0);
     try {
       await ensureHls();
       hlsOk = !!(window.Hls && window.Hls.isSupported()) ||
@@ -2358,7 +2398,8 @@
     if (hlsOk) {
       try {
         const r = await fetch(API + 'hls?path=' + encodeURIComponent(p) + '&q=' + encodeURIComponent(Q) +
-          (at > 0 ? '&t=' + at.toFixed(3) : ''), {cache: 'no-store'});
+          (at > 0 ? '&t=' + at.toFixed(3) : '') +
+          (durHint > 0 ? '&dur=' + durHint.toFixed(3) : ''), {cache: 'no-store'});
         info = await r.json();
       } catch (e) {}
     }

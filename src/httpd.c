@@ -2709,18 +2709,24 @@ static int run_capture(char *const argv[], char *out, size_t cap) {
     }
     close(pipefd[1]);
     size_t got = 0;
+    int full = 0;
     uint64_t deadline = now_ms() + 5000;   /* ffprobe 不允许无限挂住 worker */
     struct pollfd pfd = { .fd = pipefd[0], .events = POLLIN, .revents = 0 };
     for (;;) {
-        if (got + 1 >= cap) break;
         int64_t remain = (int64_t)deadline - (int64_t)now_ms();
         if (remain <= 0) { kill(pid, SIGKILL); break; }
         int pr = poll(&pfd, 1, (int)remain);
         if (pr < 0) { if (errno == EINTR) continue; kill(pid, SIGKILL); break; }
         if (pr == 0) { kill(pid, SIGKILL); break; }
-        ssize_t r = read(pipefd[0], out + got, cap - 1 - got);
+        char tmp[4096];
+        ssize_t r = read(pipefd[0], tmp, sizeof tmp);
         if (r <= 0) break;
-        got += (size_t)r;
+        if (full) continue;
+        /* 超出缓冲区就只排空不保存：提前关闭管道会让子进程 EPIPE 退出，误判失败 */
+        size_t room = cap - 1 - got;
+        size_t cp = (size_t)r < room ? (size_t)r : room;
+        if (cp) { memcpy(out + got, tmp, cp); got += cp; }
+        if (cp < (size_t)r) full = 1;
     }
     out[got] = 0;
     close(pipefd[0]);
@@ -6762,7 +6768,7 @@ static void detect_transcode(void) {
     const char *p = ffmpeg_path();
     if (!p) return;
     g_have_ffmpeg = 1;
-    char buf[8192];
+    char buf[65536];
     char *argv[] = { (char *)p, "-hide_banner", "-encoders", NULL };
     if (run_capture(argv, buf, sizeof buf) == 0 && strstr(buf, "h264_nvenc")) g_have_nvenc = 1;
     char fbuf[65536];
@@ -6880,31 +6886,366 @@ static void send_simple(int fd, int code, const char *json) {
     write_all(fd, json, strlen(json));
 }
 
-/* ---------- HLS 分段转码（可 seek） ---------- */
+/* ---------- HLS 分段转码（可 seek）：分块并行转码 + 合并播放列表 ----------
+ * 起播前三块各 8 秒，之后每块 20 秒，最多 3 块同时转；按客户端已请求的
+ * 分片位置滚动派发后续分块，缓冲够用就停手，暂停播放时不会继续空转。
+ * 每块写自己的 pNNN.m3u8，监控线程把已完成块（以及正在转的当前块）按
+ * 顺序拼成 index.m3u8，hls.js 拿到的仍是一条连续的事件型播放列表。 */
 #define HLS_MAX 3
+#define HLS_WORKERS 3          /* 同时转码的分块数 */
+#define HLS_CHUNK 20           /* 稳态每块秒数 */
+#define HLS_FIRST_CHUNK 8      /* 起播前三块更短：尽快把前 24 秒交给播放器 */
+#define HLS_FIRST_N 3
+#define HLS_PREFETCH 3         /* 领先客户端已请求位置再转的块数 */
+#define HLS_CHUNK_MAX 1024     /* 最多约 5.7 小时，超出按到片尾处理 */
+
+typedef struct {
+    pid_t pid;
+    int chunk;
+    int retried;
+} hls_worker;
+
 typedef struct {
     char sid[32];
     char path[PATH_MAX];
     char dir[300];
-    pid_t pid;
+    double start;              /* 本次会话时间轴 0 对应的文件秒数 */
+    double dur;                /* 文件总时长（客户端探测值，0=未知） */
+    int vw, vh, brk;           /* 输出尺寸与码率档位 */
+    int next_chunk;            /* 下一块编号 */
+    int demand;                /* 客户端已请求到的最大块号 */
+    int done;                  /* 已到文件末尾，不再派发 */
+    int failed;                /* 派发失败，停止 */
+    int pub_prefix, pub_total, pub_done; /* 上次发布的块数/分片数/结束标记，没变化不重写 */
+    unsigned char state[HLS_CHUNK_MAX]; /* 0 未开始 1 转码中 2 完成 3 失败 */
+    hls_worker w[HLS_WORKERS];
     time_t at;
 } hls_sess;
 static hls_sess g_hls[HLS_MAX];
 static pthread_mutex_t g_hls_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_hls_seq;
+static pid_t g_hls_zombie[32];     /* SIGKILL 后暂未回收的子进程 */
+static int g_hls_zombie_n;
+static pthread_t g_hls_sup_th;
+static volatile int g_hls_sup_on;
+static int g_hls_sup_started;
+
+/* SIGKILL 后尽快回收，避免僵尸进程越攒越多；实在不退出的交给监控线程。 */
+static void hls_worker_reap(pid_t pid) {
+    if (pid <= 0) return;
+    for (int i = 0; i < 8; i++) {
+        pid_t r = waitpid(pid, NULL, WNOHANG);
+        if (r == pid || (r < 0 && errno == ECHILD)) return;
+        usleep(12000);
+    }
+    if (g_hls_zombie_n < (int)(sizeof g_hls_zombie / sizeof g_hls_zombie[0]))
+        g_hls_zombie[g_hls_zombie_n++] = pid;
+}
 
 static void hls_kill(hls_sess *h) {
-    if (h->pid > 0) kill(h->pid, SIGKILL);
-    h->pid = 0;
+    for (int i = 0; i < HLS_WORKERS; i++)
+        if (h->w[i].pid > 0) kill(h->w[i].pid, SIGKILL);
+    for (int i = 0; i < HLS_WORKERS; i++) {
+        if (h->w[i].pid <= 0) continue;
+        hls_worker_reap(h->w[i].pid);
+        h->w[i].pid = 0;
+    }
     if (h->dir[0]) {
         char cmd[400];
         /* 只删除本服务自己创建的固定前缀目录，避免路径注入。 */
         if (strstr(h->dir, "/tmp/xl-hls-") == h->dir) {
-            snprintf(cmd, sizeof cmd, "rm -rf -- '%s'", h->dir);
+            snprintf(cmd, sizeof cmd, "rm -rf -- '%s' >/dev/null 2>&1", h->dir);
             system(cmd);
         }
     }
-    h->sid[0] = h->path[0] = h->dir[0] = 0;
+    memset(h, 0, sizeof *h);
+}
+
+/* 清理上次异常退出留下的 /tmp/xl-hls-<pid>-* 目录（进程已不在才删）。 */
+static void hls_sweep_stale(void) {
+    DIR *d = opendir("/tmp");
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, "xl-hls-", 7) != 0) continue;
+        int pid = atoi(e->d_name + 7);
+        if (pid <= 0) continue;
+        if (kill((pid_t)pid, 0) == 0) continue;       /* 进程还在，别动 */
+        if (errno != ESRCH) continue;
+        char path[360], cmd[420];
+        snprintf(path, sizeof path, "/tmp/%s", e->d_name);
+        snprintf(cmd, sizeof cmd, "rm -rf -- '%s' >/dev/null 2>&1", path);
+        system(cmd);
+    }
+    closedir(d);
+}
+
+/* 分块时间轴：前三块各 8 秒，之后每块 20 秒。 */
+static double hls_chunk_abs(int c) {
+    if (c < HLS_FIRST_N) return (double)c * HLS_FIRST_CHUNK;
+    return (double)HLS_FIRST_N * HLS_FIRST_CHUNK + (double)(c - HLS_FIRST_N) * HLS_CHUNK;
+}
+static double hls_chunk_span(int c) {
+    return c < HLS_FIRST_N ? (double)HLS_FIRST_CHUNK : (double)HLS_CHUNK;
+}
+
+/* 起一个分块转码进程：绝对时间 ss、时长 span、时间戳平移到 ss。 */
+static int hls_spawn_worker(hls_sess *h, int slot, int chunk, int force_sw) {
+    double off = h->start + hls_chunk_abs(chunk);
+    char ss[32], seg[400], pl[400], tbuf[16];
+    snprintf(ss, sizeof ss, "%.3f", off);
+    snprintf(tbuf, sizeof tbuf, "%d", (int)hls_chunk_span(chunk));
+    snprintf(seg, sizeof seg, "%s/c%03d_seg%%05d.ts", h->dir, chunk);
+    snprintf(pl, sizeof pl, "%s/p%03d.m3u8", h->dir, chunk);
+    char vf[256];
+    snprintf(vf, sizeof vf,
+             "scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
+             h->vw, h->vh);
+    char vb[16], vmax[16], vbuf[16];
+    snprintf(vb, sizeof vb, "%dk", h->brk);
+    snprintf(vmax, sizeof vmax, "%dk", h->brk * 14 / 10);
+    snprintf(vbuf, sizeof vbuf, "%dk", h->brk * 2);
+    char *argv[80];
+    int n = 0;
+    argv[n++] = (char *)ffmpeg_path();
+    argv[n++] = "-hide_banner"; argv[n++] = "-loglevel"; argv[n++] = "error"; argv[n++] = "-nostdin";
+    argv[n++] = "-analyzeduration"; argv[n++] = "0"; argv[n++] = "-probesize"; argv[n++] = "1000000";
+    if (!force_sw) { argv[n++] = "-hwaccel"; argv[n++] = "auto"; }
+    argv[n++] = "-ss"; argv[n++] = ss;
+    argv[n++] = "-i"; argv[n++] = h->path;
+    argv[n++] = "-t"; argv[n++] = tbuf;
+    argv[n++] = "-map"; argv[n++] = "0:v:0"; argv[n++] = "-map"; argv[n++] = "0:a:0?";
+    argv[n++] = "-vf"; argv[n++] = vf;
+    if (g_have_nvenc && !force_sw) {
+        argv[n++] = "-c:v"; argv[n++] = "h264_nvenc"; argv[n++] = "-preset"; argv[n++] = "p1";
+        argv[n++] = "-rc"; argv[n++] = "vbr"; argv[n++] = "-b:v"; argv[n++] = vb;
+        argv[n++] = "-maxrate"; argv[n++] = vmax; argv[n++] = "-bufsize"; argv[n++] = vbuf;
+        /* NVENC 默认把强制帧编成普通 I 帧，hls 无法在此切段（会退化成 8 秒一段）。 */
+        argv[n++] = "-forced-idr"; argv[n++] = "1";
+    } else {
+        argv[n++] = "-c:v"; argv[n++] = "libx264";
+        argv[n++] = "-preset"; argv[n++] = force_sw ? "ultrafast" : "veryfast";
+        argv[n++] = "-b:v"; argv[n++] = vb;
+    }
+    argv[n++] = "-c:a"; argv[n++] = "aac"; argv[n++] = "-b:a"; argv[n++] = "128k"; argv[n++] = "-ac"; argv[n++] = "2";
+    argv[n++] = "-force_key_frames"; argv[n++] = "expr:gte(t,n_forced*1)";
+    argv[n++] = "-output_ts_offset"; argv[n++] = ss;
+    /* 每块都叠一次 ts 封装的 muxdelay，清零后各块 PTS 才首尾相接。 */
+    argv[n++] = "-muxdelay"; argv[n++] = "0"; argv[n++] = "-muxpreload"; argv[n++] = "0";
+    argv[n++] = "-f"; argv[n++] = "hls";
+    argv[n++] = "-hls_time"; argv[n++] = "1";
+    argv[n++] = "-hls_list_size"; argv[n++] = "0";
+    argv[n++] = "-hls_playlist_type"; argv[n++] = "event";
+    argv[n++] = "-hls_flags"; argv[n++] = "independent_segments+temp_file";
+    argv[n++] = "-hls_segment_filename"; argv[n++] = seg;
+    argv[n++] = pl;
+    argv[n] = NULL;
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, 1); dup2(devnull, 2); close(devnull); }
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    h->w[slot].pid = pid;
+    h->w[slot].chunk = chunk;
+    return 0;
+}
+
+/* 读一块自己的播放列表，把完整的 EXTINF/URI 对追加到 out。
+ * 返回 1 表示文件存在；*segs 为完整分片数，只有成对的分片才计入。 */
+static int hls_chunk_entries(const char *dir, int chunk, sbuf *out,
+                             double *sum, double *maxdur, int *segs) {
+    char p[420];
+    snprintf(p, sizeof p, "%s/p%03d.m3u8", dir, chunk);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char buf[65536];
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return 1;
+    buf[n] = 0;
+    /* ffmpeg 原地重写列表：只解析以换行结尾的完整行。 */
+    char *last = strrchr(buf, '\n');
+    if (!last) return 1;
+    last[1] = 0;
+    char pend[96] = "";
+    double pendsum = 0;
+    for (char *line = buf; line && *line; ) {
+        char *e = strchr(line, '\n');
+        if (e) *e = 0;
+        size_t len = strlen(line);
+        if (len && line[len - 1] == '\r') line[--len] = 0;
+        if (!strncmp(line, "#EXTINF:", 8)) {
+            snprintf(pend, sizeof pend, "%s", line);
+            pendsum = atof(line + 8);
+        } else if (line[0] && line[0] != '#' && pend[0]) {
+            if (out) sb_printf(out, "%s\n%s\n", pend, line);
+            if (sum) *sum += pendsum;
+            if (maxdur && pendsum > *maxdur) *maxdur = pendsum;
+            if (segs) (*segs)++;
+            pend[0] = 0;
+        }
+        if (!e) break;
+        line = e + 1;
+    }
+    return 1;
+}
+
+/* 写普通文件（write_all 走 send()，只能用于 socket）。 */
+static int hls_file_write(int fd, const char *p, size_t n) {
+    while (n) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0) { if (errno == EINTR) continue; return -1; }
+        if (!w) return -1;
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+/* 把连续可用的分块拼成 index.m3u8（原子替换）。 */
+static void hls_merge(hls_sess *h) {
+    if (!h->dir[0] || !h->next_chunk) return;
+    sbuf ents = {0};
+    double maxdur = 0;
+    int prefix = 0, total = 0;
+    for (int c = 0; c < h->next_chunk && c < HLS_CHUNK_MAX; c++) {
+        int segs = 0;
+        if (!hls_chunk_entries(h->dir, c, &ents, NULL, &maxdur, &segs)) break;
+        if (!segs) break;
+        total += segs;
+        prefix = c + 1;
+        if (h->state[c] != 2) break;    /* 该块还没转完，后面的块不能先发 */
+    }
+    if (!prefix) { free(ents.p); return; }
+    /* ffmpeg 会原地重写分块列表，偶发读到更短的中间态时不能把已发布列表缩回去 */
+    if (total < h->pub_total) { free(ents.p); return; }
+    int all_done = h->done && !h->failed;
+    for (int c = 0; c < h->next_chunk && c < HLS_CHUNK_MAX; c++)
+        if (h->state[c] != 2) { all_done = 0; break; }
+    if (prefix == h->pub_prefix && total == h->pub_total && all_done == h->pub_done) {
+        free(ents.p);
+        return;
+    }
+    int td = (int)(maxdur + 0.999);
+    if (td < 1) td = 1;
+    sbuf pl = {0};
+    sb_printf(&pl,
+              "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:%d\n"
+              "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n"
+              "#EXT-X-INDEPENDENT-SEGMENTS\n", td);
+    sb_add(&pl, ents.p, ents.n);
+    if (all_done) sb_puts(&pl, "#EXT-X-ENDLIST\n");
+    char tmp[420], idx[420];
+    snprintf(idx, sizeof idx, "%s/index.m3u8", h->dir);
+    snprintf(tmp, sizeof tmp, "%s/index.tmp", h->dir);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        hls_file_write(fd, pl.p, pl.n);
+        close(fd);
+        if (rename(tmp, idx) != 0) unlink(tmp);
+    }
+    free(pl.p);
+    free(ents.p);
+    h->pub_prefix = prefix;
+    h->pub_total = total;
+    h->pub_done = all_done;
+}
+
+/* 监控线程：回收分块进程、按缓冲需求派发、合并播放列表。 */
+static void hls_sup_tick(void) {
+    pthread_mutex_lock(&g_hls_mu);
+    for (int i = 0; i < g_hls_zombie_n; ) {
+        pid_t z = g_hls_zombie[i];
+        pid_t r = waitpid(z, NULL, WNOHANG);
+        if (r == z || (r < 0 && errno != EINTR)) g_hls_zombie[i] = g_hls_zombie[--g_hls_zombie_n];
+        else i++;
+    }
+    for (int s = 0; s < HLS_MAX; s++) {
+        hls_sess *h = &g_hls[s];
+        if (!h->sid[0]) continue;
+        for (int wi = 0; wi < HLS_WORKERS; wi++) {
+            if (h->w[wi].pid <= 0) continue;
+            int st = 0;
+            pid_t r = waitpid(h->w[wi].pid, &st, WNOHANG);
+            if (r != h->w[wi].pid && !(r < 0 && errno == ECHILD)) continue;
+            int c = h->w[wi].chunk;
+            h->w[wi].pid = 0;
+            double sum = 0;
+            int segs = 0;
+            hls_chunk_entries(h->dir, c, NULL, &sum, NULL, &segs);
+            if (segs > 0) {
+                h->state[c] = 2;
+                /* 不足一块（末尾残块）或已到探测时长，说明到片尾了 */
+                if (sum < hls_chunk_span(c) - 0.75) h->done = 1;
+                else if (h->dur > 0 && h->start + hls_chunk_abs(c) + hls_chunk_span(c) >= h->dur - 0.3) h->done = 1;
+            } else if (!h->w[wi].retried) {
+                /* 硬件解码/编码失败时退到纯软件再试一次，避免整段黑屏 */
+                h->w[wi].retried = 1;
+                h->state[c] = 1;
+                if (hls_spawn_worker(h, wi, c, 1) != 0) { h->state[c] = 2; h->done = 1; }
+            } else {
+                /* 该位置确实没有可编码内容（多半已到片尾） */
+                h->state[c] = 2;
+                h->done = 1;
+            }
+        }
+        while (!h->done && !h->failed && h->next_chunk < HLS_CHUNK_MAX) {
+            int slot = -1;
+            for (int wi = 0; wi < HLS_WORKERS; wi++)
+                if (h->w[wi].pid <= 0) { slot = wi; break; }
+            if (slot < 0) break;
+            if (h->next_chunk >= h->demand + HLS_PREFETCH) break;
+            if (h->dur > 0 && h->start + hls_chunk_abs(h->next_chunk) >= h->dur - 0.3) {
+                h->done = 1;
+                break;
+            }
+            int c = h->next_chunk++;
+            h->state[c] = 1;
+            h->w[slot].retried = 0;
+            if (hls_spawn_worker(h, slot, c, 0) != 0) {
+                h->state[c] = 2;
+                h->failed = 1;
+                break;
+            }
+        }
+        if (h->next_chunk >= HLS_CHUNK_MAX) h->done = 1;
+        hls_merge(h);
+    }
+    pthread_mutex_unlock(&g_hls_mu);
+}
+
+static void *hls_sup_main(void *arg) {
+    (void)arg;
+    while (g_hls_sup_on) {
+        hls_sup_tick();
+        usleep(200000);
+    }
+    return NULL;
+}
+
+static int hls_sup_start(void) {
+    hls_sweep_stale();
+    g_hls_sup_on = 1;
+    if (pthread_create(&g_hls_sup_th, NULL, hls_sup_main, NULL) != 0) {
+        g_hls_sup_on = 0;
+        return -1;
+    }
+    g_hls_sup_started = 1;
+    return 0;
+}
+
+static void hls_sup_stop(void) {
+    g_hls_sup_on = 0;
+    if (g_hls_sup_started) {
+        pthread_join(g_hls_sup_th, NULL);
+        g_hls_sup_started = 0;
+    }
+    pthread_mutex_lock(&g_hls_mu);
+    for (int i = 0; i < HLS_MAX; i++) hls_kill(&g_hls[i]);
+    pthread_mutex_unlock(&g_hls_mu);
 }
 
 static void handle_hls_start(int fd, const char *qs, int uid) {
@@ -6926,18 +7267,19 @@ static void handle_hls_start(int fd, const char *qs, int uid) {
         }
         if (!perm_file_readable((uid_t)uid, real)) { send_simple(fd, 403, "{\"ok\":false,\"error\":\"forbidden\"}"); return; }
     }
-    if (!g_have_ffmpeg) { send_simple(fd, 503, "{\"ok\":false,\"error\":\"ffmpeg not available\"}"); return; }
+    if (!g_have_ffmpeg || !ffmpeg_path()) { send_simple(fd, 503, "{\"ok\":false,\"error\":\"ffmpeg not available\"}"); return; }
     if (!param(qs, "q", qbuf, sizeof qbuf)) snprintf(qbuf, sizeof qbuf, "1080");
     int W = 1920, H = 1080, brk = 3000;
     if (!strcmp(qbuf, "720")) { W = 1280; H = 720; brk = 2000; }
     else if (!strcmp(qbuf, "480")) { W = 854; H = 480; brk = 1100; }
     else if (!strcmp(qbuf, "360")) { W = 640; H = 360; brk = 700; }
     /* 切档/降档时从当前位置开始转码，避免重新从 0 转再等 */
-    char tbuf[32], ss[32];
-    double start = 0;
+    char tbuf[32], dbuf[32];
+    double start = 0, dur = 0;
     if (param(qs, "t", tbuf, sizeof tbuf)) start = atof(tbuf);
     if (!(start >= 0) || start > 1e7) start = 0;
-    snprintf(ss, sizeof ss, "%.3f", start);
+    if (param(qs, "dur", dbuf, sizeof dbuf)) dur = atof(dbuf);
+    if (!(dur > 0) || dur > 1e6) dur = 0;
 
     char sid[32], dir[300];
     pthread_mutex_lock(&g_hls_mu);
@@ -6948,68 +7290,37 @@ static void handle_hls_start(int fd, const char *qs, int uid) {
     if (slot < 0) { hls_kill(&g_hls[0]); slot = 0; }
     snprintf(sid, sizeof sid, "%d-%d", (int)getpid(), ++g_hls_seq);
     snprintf(dir, sizeof dir, "/tmp/xl-hls-%s", sid);
-    pthread_mutex_unlock(&g_hls_mu);
-    mkdir(dir, 0700);
-
-    char seg[400], pl[400];
-    snprintf(seg, sizeof seg, "%s/seg%%05d.ts", dir);
-    snprintf(pl, sizeof pl, "%s/index.m3u8", dir);
-    char vf[256];
-    snprintf(vf, sizeof vf, "scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p", W, H);
-    char vb[16], vmax[16], vbuf[16];
-    snprintf(vb, sizeof vb, "%dk", brk);
-    snprintf(vmax, sizeof vmax, "%dk", brk * 14 / 10);
-    snprintf(vbuf, sizeof vbuf, "%dk", brk * 2);
-    char *argv[80];
-    int n = 0;
-    argv[n++] = (char *)ffmpeg_path();
-    argv[n++] = "-hide_banner"; argv[n++] = "-loglevel"; argv[n++] = "error"; argv[n++] = "-nostdin";
-    argv[n++] = "-analyzeduration"; argv[n++] = "0"; argv[n++] = "-probesize"; argv[n++] = "1000000";
-    argv[n++] = "-hwaccel"; argv[n++] = "auto";
-    if (start > 0) { argv[n++] = "-ss"; argv[n++] = ss; }
-    argv[n++] = "-i"; argv[n++] = real;
-    argv[n++] = "-t"; argv[n++] = "14400";
-    argv[n++] = "-map"; argv[n++] = "0:v:0"; argv[n++] = "-map"; argv[n++] = "0:a:0?";
-    argv[n++] = "-vf"; argv[n++] = vf;
-    if (g_have_nvenc) {
-        argv[n++] = "-c:v"; argv[n++] = "h264_nvenc"; argv[n++] = "-preset"; argv[n++] = "p1";
-        argv[n++] = "-rc"; argv[n++] = "vbr"; argv[n++] = "-b:v"; argv[n++] = vb;
-        argv[n++] = "-maxrate"; argv[n++] = vmax; argv[n++] = "-bufsize"; argv[n++] = vbuf;
-    } else {
-        argv[n++] = "-c:v"; argv[n++] = "libx264"; argv[n++] = "-preset"; argv[n++] = "veryfast";
-        argv[n++] = "-b:v"; argv[n++] = vb;
-        argv[n++] = "-maxrate"; argv[n++] = vmax; argv[n++] = "-bufsize"; argv[n++] = vbuf;
-    }
-    argv[n++] = "-c:a"; argv[n++] = "aac"; argv[n++] = "-b:a"; argv[n++] = "128k"; argv[n++] = "-ac"; argv[n++] = "2";
-    argv[n++] = "-force_key_frames"; argv[n++] = "expr:gte(t,n_forced*1)";
-    argv[n++] = "-f"; argv[n++] = "hls";
-    argv[n++] = "-hls_time"; argv[n++] = "1";
-    argv[n++] = "-hls_list_size"; argv[n++] = "0";
-    argv[n++] = "-hls_playlist_type"; argv[n++] = "event";
-    argv[n++] = "-hls_flags"; argv[n++] = "independent_segments+temp_file";
-    argv[n++] = "-hls_segment_filename"; argv[n++] = seg;
-    argv[n++] = pl;
-    argv[n] = NULL;
-    pid_t pid = fork();
-    if (pid < 0) { send_simple(fd, 500, "{\"ok\":false,\"error\":\"fork failed\"}"); return; }
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) { dup2(devnull, 1); dup2(devnull, 2); close(devnull); }
-        execv(argv[0], argv);
-        _exit(127);
-    }
-    pthread_mutex_lock(&g_hls_mu);
     hls_sess *h = &g_hls[slot];
     memset(h, 0, sizeof *h);
+    mkdir(dir, 0700);
     snprintf(h->sid, sizeof h->sid, "%s", sid);
     snprintf(h->path, sizeof h->path, "%s", real);
     snprintf(h->dir, sizeof h->dir, "%s", dir);
-    h->pid = pid; h->at = time(NULL);
+    h->start = start;
+    h->dur = dur;
+    h->vw = W; h->vh = H; h->brk = brk;
+    h->at = time(NULL);
+    /* 先起满 3 块：多块同步转码，前 60 秒缓冲可以并行填满 */
+    for (int c = 0; c < HLS_WORKERS; c++) {
+        h->state[c] = 1;
+        h->next_chunk = c + 1;
+        if (hls_spawn_worker(h, c, c, 0) != 0) { h->state[c] = 2; h->failed = 1; break; }
+    }
     pthread_mutex_unlock(&g_hls_mu);
-    /* 等第一段和 playlist 落盘再返回，避免 hls.js 首次 404 直接判定 manifest 失败。 */
+
+    /* 等首段与合并列表落盘再返回，避免 hls.js 首次 404 直接判定 manifest 失败。 */
+    char pl[400];
+    snprintf(pl, sizeof pl, "%s/index.m3u8", dir);
     for (int wi = 0; wi < 100; wi++) {
         if (access(pl, F_OK) == 0) break;
         usleep(100000);
+    }
+    if (access(pl, F_OK) != 0) {
+        pthread_mutex_lock(&g_hls_mu);
+        if (strcmp(g_hls[slot].sid, sid) == 0) hls_kill(&g_hls[slot]);
+        pthread_mutex_unlock(&g_hls_mu);
+        send_simple(fd, 503, "{\"ok\":false,\"error\":\"transcode timeout\"}");
+        return;
     }
     char out[512];
     snprintf(out, sizeof out, "{\"ok\":true,\"sid\":\"%s\",\"duration\":0,\"url\":\"hls/%s/index.m3u8\"}",
@@ -7052,6 +7363,12 @@ static void handle_hls_file(int fd, const char *pathonly) {
     for (int i = 0; i < HLS_MAX; i++) if (g_hls[i].sid[0] && !strcmp(g_hls[i].sid, sid)) {
         snprintf(fpath, sizeof fpath, "%s/%s", g_hls[i].dir, file);
         g_hls[i].at = time(NULL);
+        /* 客户端请求到哪一块，就把后续分块派发到那一块之后，缓冲够用就停手。 */
+        if (file[0] == 'c' && isdigit((unsigned char)file[1])) {
+            int cidx = atoi(file + 1);
+            /* 只接受已派发区间内的请求，避免伪造高分片号让服务端一路预转 */
+            if (cidx > g_hls[i].demand && cidx <= g_hls[i].next_chunk) g_hls[i].demand = cidx;
+        }
         found = 1; break;
     }
     pthread_mutex_unlock(&g_hls_mu);
@@ -7429,6 +7746,10 @@ int httpd_serve(const xl_svc_opts *o) {
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
 
+    /* 分块转码监控线程：照看 HLS 子进程并合并播放列表 */
+    if (hls_sup_start() != 0)
+        fprintf(stderr, "xuanlan serve: HLS 监控线程启动失败\n");
+
     for (int i = 0; i < N_WORKERS; i++) {
         pthread_t th;
         pthread_create(&th, NULL, worker, NULL);
@@ -7576,6 +7897,7 @@ int httpd_serve(const xl_svc_opts *o) {
         }
     }
     for (int i = 0; i < nls; i++) close(ls[i]);
+    hls_sup_stop();
     if (o->sock_path[0]) unlink(o->sock_path);
     pthread_mutex_lock(&g_qlock);
     pthread_cond_broadcast(&g_qcond);
