@@ -1042,6 +1042,23 @@ make install    # 装到 /usr/local/bin
 
 只需要 gcc 或 clang。
 
+### FPK 打包与上架签名
+
+```
+VERSION=0.10.75 bash scripts/build-fpk.sh
+```
+
+- 有官方 `fnpack` 时用它打包，包内自动生成 `META-INF/signature.json`、
+  `META-INF/checksums.json`、`META-INF/developer.crt`；
+- 未导入开发者证书时会自动 `--nosign`，只能本地安装，**不能上传应用中心**
+  （会提示「安装文件缺少可信签名信息」）；
+- 正式上架流程：生成私钥与 CSR →
+  在 [开发者中心](https://developer.fnnas.com/console) 上传 CSR 并下载证书 →
+  `fnpack cert import -key developer.key -crt developer.crt` →
+  再执行打包脚本；证书与私钥不匹配、过期或不属于当前开发者都会被拒；
+- 也可显式指定签名材料：
+  `FNPACK_KEY=/path/developer.key FNPACK_CERT=/path/developer.crt bash scripts/build-fpk.sh`。
+
 ## 用法
 
 ```bash

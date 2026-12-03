@@ -45,25 +45,65 @@ install -m 0644 "$ROOT/pkg/config/privilege" "$PAYLOAD/config/privilege"
 install -m 0644 "$ROOT/pkg/config/resource" "$PAYLOAD/config/resource"
 install -m 0755 "$ROOT/pkg/start.sh" "$PAYLOAD/start.sh"
 
-tar -czf "$STAGE/app.tgz" -C "$PAYLOAD" bin ui config start.sh
-CHECKSUM="$(md5sum "$STAGE/app.tgz" | cut -d' ' -f1)"
-
-# ---- 包根 ----
-cp "$STAGE/app.tgz" "$FPKROOT/app.tgz"
-install -m 0644 "$ROOT/pkg/ICON.PNG" "$FPKROOT/ICON.PNG"
-install -m 0644 "$ROOT/pkg/ICON_256.PNG" "$FPKROOT/ICON_256.PNG"
-install -m 0644 "$ROOT/pkg/config/privilege" "$FPKROOT/config/privilege"
-install -m 0644 "$ROOT/pkg/config/resource" "$FPKROOT/config/resource"
-for f in main port_config install_init install_callback upgrade_init upgrade_callback \
-         uninstall_init uninstall_callback config_init config_callback; do
-    install -m 0755 "$ROOT/pkg/cmd/$f" "$FPKROOT/cmd/$f"
-done
-sed -e "s/@VERSION@/$VERSION/g" -e "s/@PORT@/$PORT/g" -e "s/@CHECKSUM@/$CHECKSUM/g" \
-    "$ROOT/pkg/manifest.in" > "$FPKROOT/manifest"
-
 OUT="$DIST/xuanlan_${VERSION}_amd64.fpk"
 rm -f "$OUT"
-tar -czf "$OUT" -C "$FPKROOT" .
+
+# 优先用飞牛官方 fnpack 打包：只有它能在包内生成 META-INF 签名，
+# 应用中心上架要求包带「当前开发者证书」的签名。没有 fnpack 时回退旧的手工 tar。
+FNPACK_BIN="$(command -v fnpack || true)"
+FNPROJ="$STAGE/fnpack"
+if [ -n "$FNPACK_BIN" ]; then
+    rm -rf "$FNPROJ"
+    mkdir -p "$FNPROJ/app"
+    cp -r "$ROOT/pkg/cmd" "$ROOT/pkg/config" "$ROOT/pkg/wizard" "$FNPROJ/"
+    install -m 0644 "$ROOT/pkg/ICON.PNG" "$FNPROJ/ICON.PNG"
+    install -m 0644 "$ROOT/pkg/ICON_256.PNG" "$FNPROJ/ICON_256.PNG"
+    # fnpack 自己计算并写入 checksum，清单里不能带占位符
+    sed -e "s/@VERSION@/$VERSION/g" -e "s/@PORT@/$PORT/g" -e "/^checksum/d" \
+        "$ROOT/pkg/manifest.in" > "$FNPROJ/manifest"
+    cp -a "$PAYLOAD/." "$FNPROJ/app/"
+    SIGN_ARGS=()
+    SIGNED=0
+    if [ -n "${FNPACK_KEY:-}" ] && [ -n "${FNPACK_CERT:-}" ]; then
+        SIGN_ARGS=(--key "$FNPACK_KEY" --cert "$FNPACK_CERT")
+        SIGNED=1
+    elif "$FNPACK_BIN" cert status 2>/dev/null | grep -q 'certificate is ready'; then
+        SIGNED=1
+    else
+        SIGN_ARGS=(--nosign)
+        echo "警告：未配置 fnOS 开发者证书，输出未签名包，只能本地安装，不能上传应用中心。" >&2
+        echo "      先申请证书并执行：fnpack cert import -key developer.key -crt developer.crt" >&2
+    fi
+    ( cd "$FNPROJ" && "$FNPACK_BIN" build "${SIGN_ARGS[@]}" >/dev/null )
+    if [ ! -f "$FNPROJ/xuanlan.fpk" ]; then
+        echo "fnpack 未生成 xuanlan.fpk" >&2
+        exit 1
+    fi
+    cp "$FNPROJ/xuanlan.fpk" "$OUT"
+    if [ "$SIGNED" = 1 ]; then
+        echo "signed: yes"
+    else
+        echo "signed: no (local only)"
+    fi
+else
+    tar -czf "$STAGE/app.tgz" -C "$PAYLOAD" bin ui config start.sh
+    CHECKSUM="$(md5sum "$STAGE/app.tgz" | cut -d' ' -f1)"
+    # ---- 包根（fnpack 不可用时的旧路径） ----
+    cp "$STAGE/app.tgz" "$FPKROOT/app.tgz"
+    install -m 0644 "$ROOT/pkg/ICON.PNG" "$FPKROOT/ICON.PNG"
+    install -m 0644 "$ROOT/pkg/ICON_256.PNG" "$FPKROOT/ICON_256.PNG"
+    install -m 0644 "$ROOT/pkg/config/privilege" "$FPKROOT/config/privilege"
+    install -m 0644 "$ROOT/pkg/config/resource" "$FPKROOT/config/resource"
+    for f in main port_config install_init install_callback upgrade_init upgrade_callback \
+             uninstall_init uninstall_callback config_init config_callback; do
+        install -m 0755 "$ROOT/pkg/cmd/$f" "$FPKROOT/cmd/$f"
+    done
+    sed -e "s/@VERSION@/$VERSION/g" -e "s/@PORT@/$PORT/g" -e "s/@CHECKSUM@/$CHECKSUM/g" \
+        "$ROOT/pkg/manifest.in" > "$FPKROOT/manifest"
+    tar -czf "$OUT" -C "$FPKROOT" .
+    echo "警告：未找到 fnpack，输出未签名包，不能上传应用中心。" >&2
+    echo "signed: no (local only)"
+fi
+
 echo "built: $OUT"
-echo "checksum(app.tgz)=$CHECKSUM"
 tar -tzf "$OUT" | sed 's/^/  /'
