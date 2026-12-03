@@ -4,11 +4,11 @@
 
 0.10.75 把播放器画质按钮从「逐档轮询」改为「点击弹出菜单直接选择」。
 
-安装包（本地调试，包名 `xuanlan`）：`xuanlan_0.10.75_amd64.fpk`（2,235,472 字节）。
-SHA-256：`5ebad15a93732afe8b088dec501bb767664705602ab6099b84ac1ba312480a02`。
+安装包（本地调试，包名 `xuanlan`）：`xuanlan_0.10.75_amd64.fpk`（2,235,539 字节）。
+SHA-256：`c1d45896d9a05ce7e0ff04d54c5f8af02fc73defe19beeebdfc6be7f12602ae3`。
 
-安装包（应用中心上架，包名 `com.cyberzero.xuanlan`）：`com.cyberzero.xuanlan_0.10.75_amd64.fpk`（2,235,485 字节）。
-SHA-256：`f0e88cf0888ee938e3bfe6114d792d2681a253a8e2abe3fdfd1950dc188badde`。
+安装包（应用中心上架，包名 `com.cyberzero.xuanlan`）：`com.cyberzero.xuanlan_0.10.75_amd64.fpk`（2,235,602 字节）。
+SHA-256：`28064f368d43f49cbf00fe5e917840ba1fa1c4fad109e3e66e3c44f8a7b35366`。
 
 ## 交互
 
@@ -47,10 +47,10 @@ SHA-256：`f0e88cf0888ee938e3bfe6114d792d2681a253a8e2abe3fdfd1950dc188badde`。
 
 本地调试（`xuanlan`）：
 
-`xuanlan_0.10.75_amd64.fpk`（2,235,472 字节）
-SHA-256：`5ebad15a93732afe8b088dec501bb767664705602ab6099b84ac1ba312480a02`
+`xuanlan_0.10.75_amd64.fpk`（2,235,539 字节）
+SHA-256：`c1d45896d9a05ce7e0ff04d54c5f8af02fc73defe19beeebdfc6be7f12602ae3`
 
 应用中心上架（`com.cyberzero.xuanlan`）：
 
-`com.cyberzero.xuanlan_0.10.75_amd64.fpk`（2,235,485 字节）
-SHA-256：`f0e88cf0888ee938e3bfe6114d792d2681a253a8e2abe3fdfd1950dc188badde`
+`com.cyberzero.xuanlan_0.10.75_amd64.fpk`（2,235,602 字节）
+SHA-256：`28064f368d43f49cbf00fe5e917840ba1fa1c4fad109e3e66e3c44f8a7b35366`

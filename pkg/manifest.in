@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.8.2 优化手机端操作与飞牛网关访问；目录不存在返回 not found，搜索跳过已删除路径。"""
+changelog                    = """0.10.75：播放器取消缓冲秒数，进度条分层并提亮；HLS 改为 1 秒切片 + 分块并行转码，起播更快；画质按钮改为弹出菜单直选；自动画质默认电脑 1080p、手机 480p。"""
 checksum                     = @CHECKSUM@
