@@ -13,6 +13,18 @@ PAYLOAD="$STAGE/payload"
 FPKROOT="$STAGE/fpkroot"
 DIST="$ROOT/dist"
 
+# 应用中心「更新说明」取自 manifest 的 changelog 字段，不是仓库里的 CHANGELOG.md。
+# 这里做一道闸：changelog 没写当前版本就拒绝打包，避免商店继续显示旧版本说明。
+if ! grep -q "^changelog.*${VERSION}" "$ROOT/pkg/manifest.in"; then
+    if [ "${ALLOW_STALE_CHANGELOG:-0}" = "1" ]; then
+        echo "警告：pkg/manifest.in 的 changelog 不含 ${VERSION}，商店会显示旧更新说明（已允许）" >&2
+    else
+        echo "错误：pkg/manifest.in 的 changelog 还没有 ${VERSION} 的更新说明。" >&2
+        echo "      应用中心会显示旧版本说明；请先更新 changelog，或 ALLOW_STALE_CHANGELOG=1 跳过。" >&2
+        exit 1
+    fi
+fi
+
 printf '#ifndef XL_APP_VERSION\n#define XL_APP_VERSION "%s"\n#endif\n' "$VERSION" > "$ROOT/src/version.h"
 make -C "$ROOT" >/dev/null
 
