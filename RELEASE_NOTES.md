@@ -1,11 +1,11 @@
 # 玄览 0.10.75 发布说明
 
-> 发布：2026-11-27 · 适用于飞牛 fnOS（amd64）· 正式版
+> 发布：2026-12-03 · 适用于飞牛 fnOS（amd64）· 正式版（已签名）
 
 0.10.75 把播放器画质按钮从「逐档轮询」改为「点击弹出菜单直接选择」。
 
-安装包：`xuanlan_0.10.75_amd64.fpk`（2,212,896 字节）。
-SHA-256：`d872ee4b0dab99ca6abc2302af9493f25c994188d7ca9e783ceaa262f93879cb`。
+安装包：`xuanlan_0.10.75_amd64.fpk`（2,234,555 字节）。
+SHA-256：`c97cde99931fa478fb8ba8507443c421fe094406db7d1e12c2792431b7dba49b`。
 
 ## 交互
 
@@ -14,6 +14,12 @@ SHA-256：`d872ee4b0dab99ca6abc2302af9493f25c994188d7ca9e783ceaa262f93879cb`。
 - 菜单锚定在按钮正上方，靠近播放器边缘时自动向内收，不会被裁掉；
 - 点击菜单外部或按 Esc 关闭；菜单打开时控制条不会自动收起，触屏也能安心选择；
 - 选中后立即从当前播放位置切档，与旧行为一致。
+
+## 签名
+
+- 使用飞牛开发者证书签名（`CN=fnOS Development: dev_61e67b1c42`，由 `fnOS App Center CA` 签发）；
+- 包内含 `META-INF/signature.json`、`META-INF/checksums.json`、`META-INF/developer.crt`；
+- 可直接在应用中心「上传新版本」提交审核，不再提示「安装文件缺少可信签名信息」。
 
 ## 兼容
 
@@ -31,4 +37,4 @@ SHA-256：`d872ee4b0dab99ca6abc2302af9493f25c994188d7ca9e783ceaa262f93879cb`。
 
 `xuanlan_0.10.75_amd64.fpk`
 
-SHA-256：`d872ee4b0dab99ca6abc2302af9493f25c994188d7ca9e783ceaa262f93879cb`。
+SHA-256：`c97cde99931fa478fb8ba8507443c421fe094406db7d1e12c2792431b7dba49b`。
