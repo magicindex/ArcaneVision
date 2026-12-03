@@ -133,5 +133,8 @@ else
     echo "signed: no (local only)"
 fi
 
+# 应用中心上传用裸包名文件（官方 fnpack 的默认命名）；带版本的副本用于分发/归档
+cp "$OUT" "$DIST/${APPNAME}.fpk"
 echo "built: $OUT"
+echo "upload: $DIST/${APPNAME}.fpk"
 tar -tzf "$OUT" | sed 's/^/  /'
