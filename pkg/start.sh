@@ -11,8 +11,9 @@ set -u
 
 SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 APP_DIR="${TRIM_APPDEST:-${SELF_DIR}}"
-DATA_DIR="${TRIM_PKGVAR:-/vol1/@appdata/xuanlan}"
-ETC_DIR="${TRIM_PKGETC:-/vol1/@appconf/xuanlan}"
+PKG_NAME="$(basename "${APP_DIR}")"
+DATA_DIR="${TRIM_PKGVAR:-/vol1/@appdata/${PKG_NAME}}"
+ETC_DIR="${TRIM_PKGETC:-/vol1/@appconf/${PKG_NAME}}"
 
 PORT="${TRIM_SERVICE_PORT:-8971}"
 if [ -r "${ETC_DIR}/service_port" ]; then

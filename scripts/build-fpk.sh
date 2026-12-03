@@ -1,9 +1,13 @@
 #!/bin/bash
-# 打包 fnOS 应用：dist/xuanlan_<version>_amd64.fpk
+# 打包 fnOS 应用：dist/<appname>_<version>_amd64.fpk
+# 本地调试默认 APPNAME=xuanlan；上架商店用 APPNAME=com.cyberzero.xuanlan（与开发者中心包名一致）。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${VERSION:-0.10.75}"
 PORT="${PORT:-8971}"
+APPNAME="${APPNAME:-xuanlan}"
+# fnOS 包用户：点号换成连字符，避免 useradd 不接受点号
+PKG_USER="${PKG_USER:-$(printf '%s' "$APPNAME" | tr '.' '-')}"
 STAGE="$ROOT/build/fpk"
 PAYLOAD="$STAGE/payload"
 FPKROOT="$STAGE/fpkroot"
@@ -16,12 +20,28 @@ rm -rf "$STAGE"
 mkdir -p "$PAYLOAD/bin" "$PAYLOAD/ui/images" "$PAYLOAD/ui/vendor" "$PAYLOAD/ui/assets" "$PAYLOAD/config" \
          "$FPKROOT/cmd" "$FPKROOT/config" "$DIST"
 
+render_manifest() {
+    sed -e "s/@VERSION@/$VERSION/g" -e "s/@PORT@/$PORT/g" \
+        -e "s/^appname[[:space:]]*=.*/appname                      = ${APPNAME}/" \
+        -e "s/^desktop_applaunchname[[:space:]]*=.*/desktop_applaunchname        = ${APPNAME}.main/" \
+        "$ROOT/pkg/manifest.in"
+}
+
+render_privilege() {
+    sed -e "s/\"username\": \"xuanlan\"/\"username\": \"${PKG_USER}\"/" \
+        -e "s/\"groupname\": \"xuanlan\"/\"groupname\": \"${PKG_USER}\"/" \
+        "$ROOT/pkg/config/privilege"
+}
+
 # ---- payload（解到安装目录） ----
 install -m 0755 "$ROOT/bin/xuanlan" "$PAYLOAD/bin/xuanlan"
 install -m 0644 "$ROOT/ui/index.html" "$PAYLOAD/ui/index.html"
 gzip -9 -c "$ROOT/ui/index.html" > "$PAYLOAD/ui/index.html.gz"
 chmod 0644 "$PAYLOAD/ui/index.html.gz"
-install -m 0644 "$ROOT/pkg/ui/config" "$PAYLOAD/ui/config"
+# 桌面入口与网关前缀跟随 APPNAME
+sed -e "s/xuanlan\\.main/${APPNAME}.main/g" -e "s#/app/xuanlan#/app/${APPNAME}#g" \
+    "$ROOT/pkg/ui/config" > "$PAYLOAD/ui/config"
+chmod 0644 "$PAYLOAD/ui/config"
 install -m 0644 "$ROOT/pkg/ui/images/icon_64.png" "$PAYLOAD/ui/images/icon_64.png"
 install -m 0644 "$ROOT/pkg/ui/images/icon_256.png" "$PAYLOAD/ui/images/icon_256.png"
 install -m 0644 "$ROOT/ui/vendor/pdf.min.mjs" "$PAYLOAD/ui/vendor/pdf.min.mjs"
@@ -41,11 +61,12 @@ install -m 0644 "$ROOT/ui/assets/donation-alipay.jpg" "$PAYLOAD/ui/assets/donati
 install -m 0644 "$ROOT/LICENSE" "$PAYLOAD/ui/LICENSE.txt"
 install -m 0644 "$ROOT/THIRD_PARTY.md" "$PAYLOAD/ui/THIRD_PARTY.md"
 install -m 0644 "$ROOT/NOTICE.md" "$PAYLOAD/ui/NOTICE.md"
-install -m 0644 "$ROOT/pkg/config/privilege" "$PAYLOAD/config/privilege"
+render_privilege > "$PAYLOAD/config/privilege"
+chmod 0644 "$PAYLOAD/config/privilege"
 install -m 0644 "$ROOT/pkg/config/resource" "$PAYLOAD/config/resource"
 install -m 0755 "$ROOT/pkg/start.sh" "$PAYLOAD/start.sh"
 
-OUT="$DIST/xuanlan_${VERSION}_amd64.fpk"
+OUT="$DIST/${APPNAME}_${VERSION}_amd64.fpk"
 rm -f "$OUT"
 
 # 优先用飞牛官方 fnpack 打包：只有它能在包内生成 META-INF 签名，
@@ -56,11 +77,15 @@ if [ -n "$FNPACK_BIN" ]; then
     rm -rf "$FNPROJ"
     mkdir -p "$FNPROJ/app"
     cp -r "$ROOT/pkg/cmd" "$ROOT/pkg/config" "$ROOT/pkg/wizard" "$FNPROJ/"
+    render_privilege > "$FNPROJ/config/privilege"
+    # 安装向导里的默认端口跟随本次打包的 PORT（商店包用 8972，避免和本机调试版 8971 冲突）
+    if [ -f "$FNPROJ/wizard/install" ]; then
+        sed -i "s/\"initValue\": \"8971\"/\"initValue\": \"${PORT}\"/" "$FNPROJ/wizard/install"
+    fi
     install -m 0644 "$ROOT/pkg/ICON.PNG" "$FNPROJ/ICON.PNG"
     install -m 0644 "$ROOT/pkg/ICON_256.PNG" "$FNPROJ/ICON_256.PNG"
     # fnpack 自己计算并写入 checksum，清单里不能带占位符
-    sed -e "s/@VERSION@/$VERSION/g" -e "s/@PORT@/$PORT/g" -e "/^checksum/d" \
-        "$ROOT/pkg/manifest.in" > "$FNPROJ/manifest"
+    render_manifest | sed '/^checksum/d' > "$FNPROJ/manifest"
     cp -a "$PAYLOAD/." "$FNPROJ/app/"
     SIGN_ARGS=()
     SIGNED=0
@@ -75,12 +100,14 @@ if [ -n "$FNPACK_BIN" ]; then
         echo "      先申请证书并执行：fnpack cert import -key developer.key -crt developer.crt" >&2
     fi
     ( cd "$FNPROJ" && "$FNPACK_BIN" build "${SIGN_ARGS[@]}" >/dev/null )
-    if [ ! -f "$FNPROJ/xuanlan.fpk" ]; then
-        echo "fnpack 未生成 xuanlan.fpk" >&2
+    FN_OUT="$(ls -t "$FNPROJ"/*.fpk 2>/dev/null | head -n 1 || true)"
+    if [ -z "$FN_OUT" ]; then
+        echo "fnpack 未生成 fpk" >&2
         exit 1
     fi
-    cp "$FNPROJ/xuanlan.fpk" "$OUT"
+    cp "$FN_OUT" "$OUT"
     if [ "$SIGNED" = 1 ]; then
+        echo "appname: $APPNAME"
         echo "signed: yes"
     else
         echo "signed: no (local only)"
@@ -92,16 +119,17 @@ else
     cp "$STAGE/app.tgz" "$FPKROOT/app.tgz"
     install -m 0644 "$ROOT/pkg/ICON.PNG" "$FPKROOT/ICON.PNG"
     install -m 0644 "$ROOT/pkg/ICON_256.PNG" "$FPKROOT/ICON_256.PNG"
-    install -m 0644 "$ROOT/pkg/config/privilege" "$FPKROOT/config/privilege"
+    render_privilege > "$FPKROOT/config/privilege"
+    chmod 0644 "$FPKROOT/config/privilege"
     install -m 0644 "$ROOT/pkg/config/resource" "$FPKROOT/config/resource"
     for f in main port_config install_init install_callback upgrade_init upgrade_callback \
              uninstall_init uninstall_callback config_init config_callback; do
         install -m 0755 "$ROOT/pkg/cmd/$f" "$FPKROOT/cmd/$f"
     done
-    sed -e "s/@VERSION@/$VERSION/g" -e "s/@PORT@/$PORT/g" -e "s/@CHECKSUM@/$CHECKSUM/g" \
-        "$ROOT/pkg/manifest.in" > "$FPKROOT/manifest"
+    render_manifest | sed "s/@CHECKSUM@/$CHECKSUM/" > "$FPKROOT/manifest"
     tar -czf "$OUT" -C "$FPKROOT" .
     echo "警告：未找到 fnpack，输出未签名包，不能上传应用中心。" >&2
+    echo "appname: $APPNAME"
     echo "signed: no (local only)"
 fi
 

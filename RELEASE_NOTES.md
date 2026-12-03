@@ -4,8 +4,11 @@
 
 0.10.75 把播放器画质按钮从「逐档轮询」改为「点击弹出菜单直接选择」。
 
-安装包：`xuanlan_0.10.75_amd64.fpk`（2,234,555 字节）。
-SHA-256：`c97cde99931fa478fb8ba8507443c421fe094406db7d1e12c2792431b7dba49b`。
+安装包（本地调试，包名 `xuanlan`）：`xuanlan_0.10.75_amd64.fpk`（2,235,472 字节）。
+SHA-256：`5ebad15a93732afe8b088dec501bb767664705602ab6099b84ac1ba312480a02`。
+
+安装包（应用中心上架，包名 `com.cyberzero.xuanlan`）：`com.cyberzero.xuanlan_0.10.75_amd64.fpk`（2,235,485 字节）。
+SHA-256：`f0e88cf0888ee938e3bfe6114d792d2681a253a8e2abe3fdfd1950dc188badde`。
 
 ## 交互
 
@@ -21,6 +24,13 @@ SHA-256：`c97cde99931fa478fb8ba8507443c421fe094406db7d1e12c2792431b7dba49b`。
 - 包内含 `META-INF/signature.json`、`META-INF/checksums.json`、`META-INF/developer.crt`；
 - 可直接在应用中心「上传新版本」提交审核，不再提示「安装文件缺少可信签名信息」。
 
+## 包名与身份
+
+- 开发者中心登记的应用包名是 **`com.cyberzero.xuanlan`**，上传的包必须使用同名 `appname`；
+- 商店包网关前缀为 `/app/com.cyberzero.xuanlan`，systemd 单元、数据目录、代理用户都跟随包名；
+- 商店包默认端口 **8972**（本机调试版 `xuanlan` 用 8971，两者可并存，互不覆盖）；
+- 本机继续用 `xuanlan` 包名开发；商店用户安装的是 `com.cyberzero.xuanlan` 这个身份。
+
 ## 兼容
 
 - 手动选择仍保存在浏览器本地，下次播放沿用；
@@ -35,6 +45,12 @@ SHA-256：`c97cde99931fa478fb8ba8507443c421fe094406db7d1e12c2792431b7dba49b`。
 
 ## 安装包
 
-`xuanlan_0.10.75_amd64.fpk`
+本地调试（`xuanlan`）：
 
-SHA-256：`c97cde99931fa478fb8ba8507443c421fe094406db7d1e12c2792431b7dba49b`。
+`xuanlan_0.10.75_amd64.fpk`（2,235,472 字节）
+SHA-256：`5ebad15a93732afe8b088dec501bb767664705602ab6099b84ac1ba312480a02`
+
+应用中心上架（`com.cyberzero.xuanlan`）：
+
+`com.cyberzero.xuanlan_0.10.75_amd64.fpk`（2,235,485 字节）
+SHA-256：`f0e88cf0888ee938e3bfe6114d792d2681a253a8e2abe3fdfd1950dc188badde`

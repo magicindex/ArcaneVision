@@ -530,10 +530,20 @@ static int remote_cfg_write(int enabled) {
 
 static void remote_acl_config(vol_t *v);
 
+/* 应用包名可配：本地调试是 xuanlan，商店包是 com.cyberzero.xuanlan。
+ * 网关前缀按安装目录名推导，配置文件目录走 TRIM_PKGETC。 */
+static char g_gw_prefix[128] = "/app/xuanlan";
+static size_t g_gw_prefix_len = 12;
+
+static const char *app_conf_dir(void) {
+    const char *d = getenv("TRIM_PKGETC");
+    return (d && *d) ? d : "/vol1/@appconf/xuanlan";
+}
+
 static void remote_acl_path(char *out, size_t cap) {
     const char *cp = getenv("XL_REMOTE_ACL");
     if (cp && *cp) { snprintf(out, cap, "%s", cp); return; }
-    snprintf(out, cap, "/vol1/@appconf/xuanlan/remote_acl.json");
+    snprintf(out, cap, "%s/remote_acl.json", app_conf_dir());
 }
 
 static void remote_acl_config(vol_t *v) {
@@ -541,8 +551,9 @@ static void remote_acl_config(vol_t *v) {
     snprintf(v->remote_acl_reason, sizeof v->remote_acl_reason,
              "owner-only fallback");
     if (!strcmp(v->remote_kind, "cifs") || !strcmp(v->remote_kind, "smb3")) {
+        char credbuf[1024];
         const char *cred = getenv("XL_CIFS_CRED");
-        if (!cred || !*cred) cred = "/vol1/@appconf/xuanlan/cifs.cred";
+        if (!cred || !*cred) { snprintf(credbuf, sizeof credbuf, "%s/cifs.cred", app_conf_dir()); cred = credbuf; }
         if (access(cred, R_OK) == 0) {
             snprintf(v->remote_acl, sizeof v->remote_acl, "cifs-smbcacls");
             snprintf(v->remote_acl_reason, sizeof v->remote_acl_reason,
@@ -725,8 +736,9 @@ static int smb_perm_read(const char *perm, int is_dir) {
 
 static int cifs_smbcacls_allows(int uid, const char *path, const struct stat *st,
                                 const vol_t *v) {
+    char credbuf[1024];
     const char *cred = getenv("XL_CIFS_CRED");
-    if (!cred || !*cred) cred = "/vol1/@appconf/xuanlan/cifs.cred";
+    if (!cred || !*cred) { snprintf(credbuf, sizeof credbuf, "%s/cifs.cred", app_conf_dir()); cred = credbuf; }
     if (access(cred, R_OK) != 0) return -1;
     struct passwd *pw = getpwuid((uid_t)uid);
     if (!pw) return -1;
@@ -6434,9 +6446,9 @@ static void handle_client(int fd) {
         return;
     }
 
-    /* 剥离网关前缀 */
+    /* 剥离网关前缀（/app/<安装目录名>，本地与商店包名都适用） */
     const char *path = target;
-    if (!strncmp(path, "/app/xuanlan", 12)) path += 12;
+    if (g_gw_prefix_len && !strncmp(path, g_gw_prefix, g_gw_prefix_len)) path += g_gw_prefix_len;
     if (!*path) path = "/";
     char *qs = strchr(path, '?');
     char pathonly[4096];
@@ -7642,6 +7654,19 @@ static void on_signal(int sig) { (void)sig; g_stop = 1; }
 
 int httpd_serve(const xl_svc_opts *o) {
     detect_transcode();
+    {
+        /* 应用安装目录名即包名：/vol1/@appcenter/<appname> → /app/<appname> */
+        const char *ad = getenv("TRIM_APPDEST");
+        const char *base = NULL;
+        if (ad && *ad) {
+            base = strrchr(ad, '/');
+            base = base ? base + 1 : ad;
+        }
+        if (base && *base && strlen(base) + 6 < sizeof g_gw_prefix) {
+            snprintf(g_gw_prefix, sizeof g_gw_prefix, "/app/%s", base);
+            g_gw_prefix_len = strlen(g_gw_prefix);
+        }
+    }
     {
         struct passwd *pw = getpwnam("www-data");
         if (pw) { g_www_uid = pw->pw_uid; g_www_gid = pw->pw_gid; }

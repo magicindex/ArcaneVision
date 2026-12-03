@@ -1045,8 +1045,16 @@ make install    # 装到 /usr/local/bin
 ### FPK 打包与上架签名
 
 ```
+# 本机 / 本地调试包（appname=xuanlan，端口 8971）
 VERSION=0.10.75 bash scripts/build-fpk.sh
+
+# 应用中心上架包（包名必须与开发者中心应用一致，端口用 8972 避开本机调试版）
+APPNAME=com.cyberzero.xuanlan PORT=8972 VERSION=0.10.75 bash scripts/build-fpk.sh
 ```
+
+- `APPNAME` 决定包名、网关前缀 `/app/<appname>`、systemd 单元名与数据目录；
+  开发者中心里应用登记的是什么包名，上架包就必须用什么 `APPNAME`；
+- 本地调试版与商店版可以并存：本机 `xuanlan` 继续用 8971，商店包用 8972。
 
 - 有官方 `fnpack` 时用它打包，包内自动生成 `META-INF/signature.json`、
   `META-INF/checksums.json`、`META-INF/developer.crt`；

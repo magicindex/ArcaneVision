@@ -14,7 +14,9 @@ mkdir -p "${DATA_DIR}/logs" "${DATA_DIR}/idx" "${ETC_DIR}"
 log_msg() { echo "$(date '+%F %T') - $*" >> "${LOG_FILE}"; }
 check_process() { [ -n "${1:-}" ] && kill -0 "${1}" 2>/dev/null; }
 
-UNIT="xuanlan.service"
+# 单元名跟随安装目录名（本地 xuanlan / 商店 com.cyberzero.xuanlan），
+# 避免两个身份共用同一个 unit 互相覆盖。
+UNIT="$(basename "${APP_DIR}").service"
 UNIT_DST="${XL_UNIT_DST:-/etc/systemd/system/${UNIT}}"
 have_systemd() { [ -d /run/systemd/system ]; }
 
