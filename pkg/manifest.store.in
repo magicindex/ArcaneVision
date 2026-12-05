@@ -15,5 +15,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.1：修复应用中心打开显示 Not Found（启动 URL 补尾斜杠）；商店版改为包用户运行，管理员授权目录后按授权目录建索引；关闭 raw ext4/fanotify/USB/远程挂载；搜索、预览、播放器功能保留。"""
+changelog                    = """0.11.2：修复应用中心打开显示 Not Found（商店版改用端口服务入口，避开包名中的点号在统一网关路径中的限制）；包用户运行 + 管理员授权目录；关闭 raw ext4/fanotify/USB/远程挂载。"""
 checksum                     = @CHECKSUM@

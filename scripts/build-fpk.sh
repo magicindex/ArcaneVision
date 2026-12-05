@@ -3,7 +3,7 @@
 # 本地调试默认 APPNAME=xuanlan；上架商店用 APPNAME=com.cyberzero.xuanlan（与开发者中心包名一致）。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-0.11.1}"
+VERSION="${VERSION:-0.11.2}"
 PORT="${PORT:-8971}"
 APPNAME="${APPNAME:-xuanlan}"
 STORE="${STORE:-0}"   # 1=应用中心商店包（包用户 + 授权目录）；0=本地 root 全盘版
@@ -79,9 +79,28 @@ install -m 0755 "$ROOT/bin/xuanlan" "$PAYLOAD/bin/xuanlan"
 install -m 0644 "$ROOT/ui/index.html" "$PAYLOAD/ui/index.html"
 gzip -9 -c "$ROOT/ui/index.html" > "$PAYLOAD/ui/index.html.gz"
 chmod 0644 "$PAYLOAD/ui/index.html.gz"
-# 桌面入口与网关前缀跟随 APPNAME
-sed -e "s/xuanlan\\.main/${APPNAME}.main/g" -e "s#/app/xuanlan#/app/${APPNAME}#g" \
-    "$ROOT/pkg/ui/config" > "$PAYLOAD/ui/config"
+# 桌面入口：商店版用端口服务（包名可能带点号，统一网关 /app/ 路径会 404）；
+# 本地 root 版继续用统一网关。
+if [ "$STORE" = "1" ]; then
+    cat > "$PAYLOAD/ui/config" <<EOF
+{
+    ".url": {
+        "${APPNAME}.main": {
+            "title": "玄览",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "http",
+            "port": "${PORT}",
+            "url": "/",
+            "allUsers": true
+        }
+    }
+}
+EOF
+else
+    sed -e "s/xuanlan\.main/${APPNAME}.main/g" -e "s#/app/xuanlan#/app/${APPNAME}#g" \
+        "$ROOT/pkg/ui/config" > "$PAYLOAD/ui/config"
+fi
 chmod 0644 "$PAYLOAD/ui/config"
 install -m 0644 "$ROOT/pkg/ui/images/icon_64.png" "$PAYLOAD/ui/images/icon_64.png"
 install -m 0644 "$ROOT/pkg/ui/images/icon_256.png" "$PAYLOAD/ui/images/icon_256.png"

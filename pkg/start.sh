@@ -55,8 +55,11 @@ fi
 mkdir -p "${DATA_DIR}/idx" "${DATA_DIR}/logs" || true
 echo "xuanlan: launching port=${PORT} roots=${ROOTS}" >&2
 
+# 商店版（包用户）走端口服务入口，必须监听 0.0.0.0；本地 root 版仍只监听回环
+BIND="127.0.0.1"
+[ "$(id -u)" != "0" ] && BIND="0.0.0.0"
 exec "${APP_DIR}/bin/xuanlan" serve \
-    --port "${PORT}" --bind 127.0.0.1 \
+    --port "${PORT}" --bind "${BIND}" \
     --socket "${APP_DIR}/app.sock" \
     --ui "${APP_DIR}/ui" \
     --index-dir "${DATA_DIR}/idx" \

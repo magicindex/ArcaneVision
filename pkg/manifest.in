@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.1：修复应用启动 URL 尾斜杠导致的 Not Found；本地 root 版保持全盘索引；商店版为包用户 + 管理员授权目录。"""
+changelog                    = """0.11.2：商店版改用端口服务入口（包名含点号时统一网关会 404）；本地 root 版保持全盘索引。"""
 checksum                     = @CHECKSUM@
