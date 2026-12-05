@@ -15,5 +15,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.20：设置页「本地检索 / 授权目录」卡片置顶，打开设置即可看到飞牛授权目录及状态。"""
+changelog                    = """0.11.21：修复商店版设置页看不到「本地检索 / 授权目录」卡片的问题（范围块隐藏误伤整张卡）。"""
 checksum                     = @CHECKSUM@
