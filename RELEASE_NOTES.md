@@ -1,10 +1,12 @@
-# 玄览 0.11.0 发布说明
+# 玄览 0.11.1 发布说明
 
-> 发布：2026-12-05 · 适用于飞牛 fnOS（amd64）· 商店版按审核意见改为包用户运行
+> 发布：2026-12-05 · 适用于飞牛 fnOS（amd64）· 商店合规改造 + 修复应用中心 Not Found
 
-0.11.0 是商店上架合规改造版：**不再以 root 运行 Web 服务或后台监听进程**，改为独立包用户 + 管理员授权目录。
+0.11.1 是商店上架合规改造版（含 Not Found 修复）：**不再以 root 运行 Web 服务或后台监听进程**，改为独立包用户 + 管理员授权目录。
 
 ## 商店版（STORE=1）
+
+- 启动 URL 使用 `/app/<包名>/`（带尾斜杠），修复应用中心打开只显示 Not Found；
 
 - `config/privilege` 改为 `run-as: package`，包用户 `xuanlan` / `com-cyberzero-xuanlan`；
 - 不再创建 root 的 systemd 单元，由应用中心托管启停；
@@ -30,8 +32,8 @@ SHA-256：`b20dbb8755393f060b8c1f7653d93ad289ebf6b3779d4e60262ccadfc1bb9f40`
 
 商店版（包名 `xuanlan`，端口 8971）：
 
-`xuanlan_0.11.0_amd64.fpk`（2,242,400 字节）
-SHA-256：`5e2becbd7b8a2d24c9234c00b0b817c5ed9b375c91182dde47660ee93bfce937`
+`xuanlan_0.11.1_amd64.fpk`（2,242,472 字节）
+SHA-256：`22e8081f2725ca5f0a4d4aee16434cee1b39df7475e45de752e464cf39ac7731`
 
 上传时使用裸包名文件：`com.cyberzero.xuanlan.fpk` / `xuanlan.fpk`（内容与上面一致）。
 
@@ -41,12 +43,12 @@ SHA-256：`5e2becbd7b8a2d24c9234c00b0b817c5ed9b375c91182dde47660ee93bfce937`
 不上架应用中心：
 
 ```
-APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.0 bash scripts/build-fpk.sh
+APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.1 bash scripts/build-fpk.sh
 ```
 
 ## 验证
 
-- 应用中心安装 `com.cyberzero.xuanlan` 0.11.0：进程用户 `com-cyberzero-xuanlan`，无 root systemd 单元；
+- 应用中心安装 `com.cyberzero.xuanlan` 0.11.1：进程用户 `com-cyberzero-xuanlan`，无 root systemd 单元；
 - 网关接口以 www-data 连接 socket 返回 200，普通本地 uid 连接被重置；
 - `/api/status` 返回 `authMode:true`、`needAuth:true`、`volumes:[]`；
 - 日志确认 `共享授权目录 0 个`（接口调用成功），等待管理员授权后重启索引；
