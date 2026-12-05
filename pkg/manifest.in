@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.17：取消端口入口，统一走网关；原版保持 root 全盘功能。"""
+changelog                    = """0.11.18：设置页显示飞牛授权目录的可读/可写/索引状态；多用户搜索按 ACL 边界校验。"""
 checksum                     = @CHECKSUM@

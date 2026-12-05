@@ -5989,8 +5989,11 @@ static void handle_status(sbuf *out) {
         if (i) sb_puts(out, ",");
         sb_puts(out, "{\"root\":\"");
         sb_json(out, v->root, strlen(v->root));
-        sb_printf(out, "\",\"ok\":%s,\"records\":%llu,\"built_at\":%llu,\"build_ms\":%llu,\"building\":%s,\"usb\":%s}",
+        sb_printf(out, "\",\"ok\":%s,\"read\":%s,\"write\":%s,\"state\":\"%s\",\"records\":%llu,\"built_at\":%llu,\"build_ms\":%llu,\"building\":%s,\"usb\":%s}",
                   v->ok ? "true" : "false",
+                  access(v->root, R_OK) == 0 ? "true" : "false",
+                  access(v->root, W_OK) == 0 ? "true" : "false",
+                  v->ok ? (((g_building && cur_vol == i) || v->building) ? "building" : "ok") : "missing",
                   (unsigned long long)v->records,
                   (unsigned long long)v->built_at,
                   (unsigned long long)v->build_ms,

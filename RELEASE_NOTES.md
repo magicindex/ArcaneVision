@@ -1,4 +1,4 @@
-# 玄览 0.11.17 发布说明
+# 玄览 0.11.18 发布说明
 
 > 发布：2026-12-05 · 适用于飞牛 fnOS（amd64）· 原版 + 商店版双包
 
@@ -31,13 +31,13 @@
 
 商店版（包名 `com.cyberzero.xuanlan`，端口 8972）：
 
-`com.cyberzero.xuanlan_0.11.17_amd64.fpk`（2,249,549 字节）
-SHA-256：`d2b170e8994a0216b753a0dcbea251f842870552972844df5a40344b46d2fe4b`
+`com.cyberzero.xuanlan_0.11.18_amd64.fpk`（2,250,047 字节）
+SHA-256：`fcf96b6ea17d2aaab70f6e5ae253536d2431dc9d96afad44eb811a100b52a4b2`
 
 商店版（包名 `xuanlan`，端口 8971）：
 
-`xuanlan_0.11.17_amd64.fpk`（2,249,633 字节）
-SHA-256：`8b9d5069df88da5986059eca21acde40ba1bdfbe85b2a1f049f2e7f8511bb80f`
+`xuanlan_0.11.18_amd64.fpk`（2,250,152 字节）
+SHA-256：`57c121de6929874b9f03e1701b7c629a26adb46fb55b7cb164664e8e9ca1e5a9`
 
 上传时使用裸包名文件：`com.cyberzero.xuanlan.fpk` / `xuanlan.fpk`（内容与上面一致）。
 
@@ -46,7 +46,7 @@ SHA-256：`8b9d5069df88da5986059eca21acde40ba1bdfbe85b2a1f049f2e7f8511bb80f`
 `STORE=0` 构建仍保留全盘/root 能力与统一网关入口，用于本机与手动分发，不上架应用中心：
 
 ```
-APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.17 bash scripts/build-fpk.sh
+APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.18 bash scripts/build-fpk.sh
 ```
 
 ## 验证

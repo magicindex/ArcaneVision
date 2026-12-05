@@ -4514,8 +4514,10 @@
             list.className = 'scanlist';
             hint.parentNode.insertBefore(list, hint.nextSibling);
           }
-          list.innerHTML = (vols.length ? vols.map(v => '<div class="hint">' + esc(v.root) + ' · ' +
-            (v.ok ? (v.records || 0).toLocaleString() + ' 条' : '不可用') + '</div>').join('')
+          list.innerHTML = (vols.length ? vols.map(v => '<div class="hint">' + esc(v.root) +
+            ' · ' + (v.read ? '可读' : '不可读') + (v.write ? '/可写' : '/只读') +
+            ' · ' + (v.state === 'building' ? '索引中' : v.ok ? (v.records || 0).toLocaleString() + ' 条' : '不可用') +
+            '</div>').join('')
             : '<div class="hint">尚未检测到授权目录。</div>');
         }
       }
