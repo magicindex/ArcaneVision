@@ -4479,15 +4479,17 @@
       if (card) card.style.display = isAdmin ? '' : 'none';
       if (state && state.authMode) {
         // 商店版：包用户 + 授权目录，隐藏 root 专属/不适用的设置
-        ['#scanCard', '#remoteCard', '#teamRow', '#usbRow', '#rebuildCard', '#rangeCard', '#localRow'].forEach(sel => {
+        ['#scanCard', '#remoteCard', '#teamRow', '#usbRow', '#rebuildCard', '#rangeCard'].forEach(sel => {
           const el = setmask.querySelector(sel);
           if (!el) return;
           const sec = el.closest('section.scard') || el;
           sec.style.display = 'none';
         });
-        // 只隐藏本地检索范围块本身，不能隐藏它所属的整张「本地检索」卡
-        const lrb = setmask.querySelector('#localRangeBlock');
-        if (lrb) lrb.style.display = 'none';
+        // 这些元素在「本地检索」卡内部，只能隐藏自身，不能隐藏整张卡
+        ['#localRow', '#localRangeBlock'].forEach(sel => {
+          const el = setmask.querySelector(sel);
+          if (el) el.style.display = 'none';
+        });
         const rh = setmask.querySelector('#rebuildCard h3');
         if (rh) rh.textContent = '自动重建索引';
         // 合并：授权目录并入「本地检索」卡片；检索范围/权限以飞牛授权为主
