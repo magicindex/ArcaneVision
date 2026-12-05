@@ -3,7 +3,7 @@
 # 本地调试默认 APPNAME=xuanlan；上架商店用 APPNAME=com.cyberzero.xuanlan（与开发者中心包名一致）。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-0.11.27}"
+VERSION="${VERSION:-0.11.28}"
 PORT="${PORT:-8971}"
 APPNAME="${APPNAME:-xuanlan}"
 STORE="${STORE:-0}"   # 1=应用中心商店包（包用户 + 授权目录）；0=本地 root 全盘版
