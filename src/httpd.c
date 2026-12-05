@@ -6675,7 +6675,16 @@ static void handle_client(int fd) {
             sb_puts(&body, "{\"error\":\"需要管理员权限\"}");
         } else {
             sb_puts(&body, "{\"ok\":true}");
-            g_restart = 1;
+            const char *app = getenv("TRIM_APPDEST");
+            const char *base = app ? strrchr(app, '/') : NULL;
+            base = base ? base + 1 : "com.cyberzero.xuanlan";
+            char cmd[512];
+            snprintf(cmd, sizeof cmd,
+                     "setsid sh -c 'sleep 1; appcenter-cli restart %s' >/dev/null 2>&1 &", base);
+            if (system(cmd) != 0) {
+                fprintf(stderr, "xuanlan serve: appcenter-cli restart 失败，回退内部 exec\n");
+                g_restart = 1;
+            }
         }
     } else if (!strcmp(pathonly, "/api/status")) {
         handle_status(&body);

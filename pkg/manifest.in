@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.24：商店版设置页移除本地卷列表，仅保留飞牛授权目录；原版固定 0.10.75。"""
+changelog                    = """0.11.25：软重启改为先请求应用中心重启，重新注入 API token；原版固定 0.10.75。"""
 checksum                     = @CHECKSUM@
