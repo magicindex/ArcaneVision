@@ -7,7 +7,7 @@
             "protocol": "",
             "gatewayPrefix": "/app/xuanlan",
             "gatewaySocket": "app.sock",
-            "url": "/app/xuanlan",
+            "url": "/app/xuanlan/",
             "allUsers": true
         }
     }

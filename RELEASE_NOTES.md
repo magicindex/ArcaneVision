@@ -25,13 +25,13 @@
 
 商店版（包名 `com.cyberzero.xuanlan`，端口 8972）：
 
-`com.cyberzero.xuanlan_0.11.0_amd64.fpk`（2,242,411 字节）
-SHA-256：`180145ead93d2dac253a63b41f2127af5530b8da24603b3bcf3081e89fba942f`
+`com.cyberzero.xuanlan_0.11.0_amd64.fpk`（2,242,421 字节）
+SHA-256：`b20dbb8755393f060b8c1f7653d93ad289ebf6b3779d4e60262ccadfc1bb9f40`
 
 商店版（包名 `xuanlan`，端口 8971）：
 
-`xuanlan_0.11.0_amd64.fpk`（2,242,418 字节）
-SHA-256：`1b3d49b9ab4031395b677cff6e63529cd6850a74b75f0eb082220845c0768e09`
+`xuanlan_0.11.0_amd64.fpk`（2,242,400 字节）
+SHA-256：`5e2becbd7b8a2d24c9234c00b0b817c5ed9b375c91182dde47660ee93bfce937`
 
 上传时使用裸包名文件：`com.cyberzero.xuanlan.fpk` / `xuanlan.fpk`（内容与上面一致）。
 
@@ -50,4 +50,5 @@ APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.0 bash scripts/build-fpk.sh
 - 网关接口以 www-data 连接 socket 返回 200，普通本地 uid 连接被重置；
 - `/api/status` 返回 `authMode:true`、`needAuth:true`、`volumes:[]`；
 - 日志确认 `共享授权目录 0 个`（接口调用成功），等待管理员授权后重启索引；
+- 应用启动 URL 使用 `/app/<包名>/`（带尾斜杠），与照片/钢琴等可正常打开的应用一致；
 - `tests/ui_behavior_test.py` 通过。
