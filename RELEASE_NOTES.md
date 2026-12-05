@@ -31,7 +31,7 @@
 
 商店版（包名 `com.cyberzero.xuanlan`，端口 8972）：
 
-`com.cyberzero.xuanlan_0.11.23_amd64.fpk`（2,251,687 字节）
+`com.cyberzero.xuanlan_0.11.23_amd64.fpk`（2,251,717 字节）
 SHA-256：`c603094d85d88d8ea7ad15baaff916fab6a8924f5c1c003630aca2e217416323`
 
 商店版（包名 `xuanlan`，端口 8971）：
