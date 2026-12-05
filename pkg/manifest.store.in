@@ -15,5 +15,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.19：设置页/后台接口增加「授权飞牛目录」及状态（路径、可读/可写、索引条数、索引中/可用）。"""
+changelog                    = """0.11.20：设置页「本地检索 / 授权目录」卡片置顶，打开设置即可看到飞牛授权目录及状态。"""
 checksum                     = @CHECKSUM@

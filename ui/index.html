@@ -4507,6 +4507,11 @@
           if (ar) { ar.textContent = '刷新列表'; ar.onclick = async () => { try { await fetch(API + 'restart', { method: 'POST' }); } catch (e) {} setTimeout(() => location.reload(), 2500); }; }
           const br = setmask.querySelector('#rebuildLocal');
           if (br) br.textContent = '重建索引';
+          // 商店版：授权目录卡片置顶，打开设置第一眼就能看到
+          if (lc.parentNode) {
+            const firstCard = lc.parentNode.querySelector('section.scard');
+            if (firstCard && firstCard !== lc) lc.parentNode.insertBefore(lc, firstCard);
+          }
           let list = lc.querySelector('#authLocalList');
           if (!list) {
             list = document.createElement('div');
