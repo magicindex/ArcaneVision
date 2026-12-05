@@ -67,7 +67,6 @@ else
     export XL_GW_PREFIX="/app/${PKG_NAME//./-}-main"
 fi
 BIND="127.0.0.1"
-[ "$(id -u)" != "0" ] && BIND="0.0.0.0"
 exec "${APP_DIR}/bin/xuanlan" serve \
     --port "${PORT}" --bind "${BIND}" \
     --socket "${APP_DIR}/app.sock" \

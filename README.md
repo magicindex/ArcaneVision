@@ -1048,8 +1048,8 @@ make install    # 装到 /usr/local/bin
 
 | 版本 | 包名 / 入口 | 权限 | 构建命令 |
 | --- | --- | --- | --- |
-| 原版（本地 root 全盘） | `xuanlan`，统一网关 `/app/xuanlan/`，端口 8971 | `run-as: root`，全盘索引，raw ext4 / fanotify / USB / 远程挂载 | `APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.16 bash scripts/build-fpk.sh` |
-| 飞牛商店版 | `com.cyberzero.xuanlan`，端口入口 8972（同时保留网关入口） | `run-as: package`，只索引管理员授权目录，按飞牛 ACL 过滤 | `APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.16 bash scripts/build-fpk.sh` |
+| 原版（本地 root 全盘） | `xuanlan`，统一网关 `/app/xuanlan/`，端口 8971 | `run-as: root`，全盘索引，raw ext4 / fanotify / USB / 远程挂载 | `APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.17 bash scripts/build-fpk.sh` |
+| 飞牛商店版 | `com.cyberzero.xuanlan`，端口入口 8972（同时保留网关入口） | `run-as: package`，只索引管理员授权目录，按飞牛 ACL 过滤 | `APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.17 bash scripts/build-fpk.sh` |
 
 - 原版产物：`dist/xuanlan_0.11.10_amd64.fpk`（裸包名 `dist/xuanlan.fpk`）
 - 商店版产物：`dist/com.cyberzero.xuanlan_0.11.10_amd64.fpk`（裸包名 `dist/com.cyberzero.xuanlan.fpk`）
@@ -1059,10 +1059,10 @@ make install    # 装到 /usr/local/bin
 
 ```
 # 本机 / 本地调试包（root 全盘版，appname=xuanlan，端口 8971）
-APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.16 bash scripts/build-fpk.sh
+APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.17 bash scripts/build-fpk.sh
 
 # 应用中心商店包（包用户 + 管理员授权目录，必须带 STORE=1）
-APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.16 bash scripts/build-fpk.sh
+APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.17 bash scripts/build-fpk.sh
 
 # 商店版上架要求：Web/后台进程不能用 root。应用以包用户运行，
 # 通过 trim.file.getSharedAccessibleFolders 查询管理员在「应用设置 → 授权目录」
