@@ -53,6 +53,10 @@ if [ -r "${ETC_DIR}/xuanlan.conf" ]; then
 fi
 
 mkdir -p "${DATA_DIR}/idx" "${DATA_DIR}/logs" || true
+# 飞牛系统启动时会注入 TRIM_API_TOKEN；持久化后内部重启/CLI 启动也能查询授权目录
+if [ -n "${TRIM_API_TOKEN:-}" ]; then
+    ( umask 077; printf '%s' "${TRIM_API_TOKEN}" > "${DATA_DIR}/api_token" ) || true
+fi
 echo "xuanlan: launching port=${PORT} roots=${ROOTS}" >&2
 
 # 统一网关前缀：包名里的点号在 /app/ 路径里会 404，商店版改用去点号的名字

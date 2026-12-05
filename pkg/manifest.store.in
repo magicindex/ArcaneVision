@@ -1,6 +1,6 @@
 appname                      = xuanlan
 version                      = @VERSION@
-display_name                 = 玄览
+display_name                 = 玄览（商店版）
 desc                         = """飞牛本地文件索引与检索。
 
 应用以独立包用户运行。管理员在应用中心为玄览授权要索引的目录后，应用读取授权目录建立索引；支持多目录统一搜索、类型筛选，以及图片/PDF/EPUB/Markdown/视频预览。结果按飞牛账号与目录权限过滤；不连接云端，不上传数据。"""
@@ -15,5 +15,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.10：设置页新增「重启玄览」按钮（内部重启，无需应用中心）；授权目录与本地检索合并，权限以飞牛授权/ACL 为准。"""
+changelog                    = """0.11.16：版本号递增；包含页脚「重启玄览」状态灯、商店版设置去重（授权目录/本地检索）、API token 持久化、预览运行检测、内部重启等修复。"""
 checksum                     = @CHECKSUM@

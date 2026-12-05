@@ -4322,6 +4322,30 @@ static void onlyoffice_probe(sbuf *out) {
 
 
 
+/* 检测 /proc 下是否有指定进程（trim.preview 的 socket 是 root:root 660，
+ * 包用户连不上，不能用 connect 判断运行状态）。 */
+static int proc_has(const char *needle) {
+    DIR *d = opendir("/proc");
+    if (!d) return 0;
+    struct dirent *e;
+    int found = 0;
+    while (!found && (e = readdir(d))) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        char p[300];
+        snprintf(p, sizeof p, "/proc/%s/cmdline", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        char buf[4096];
+        size_t n = fread(buf, 1, sizeof buf - 1, f);
+        fclose(f);
+        buf[n] = 0;
+        for (size_t i = 0; i < n; i++) if (buf[i] == 0) buf[i] = ' ';
+        if (strstr(buf, needle)) found = 1;
+    }
+    closedir(d);
+    return found;
+}
+
 static void preview_probe(sbuf *out) {
     const char *cfg = "/usr/local/apps/@appcenter/trim.preview/ui/config";
     const char *sock = "/usr/local/apps/@appcenter/trim.preview/app.sock";
@@ -4329,14 +4353,17 @@ static void preview_probe(sbuf *out) {
     if (!installed) installed = (access("/vol1/@appcenter/trim.preview/ui/config", R_OK) == 0);
     int running = 0;
     if (installed) {
-        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-        if (fd >= 0) {
-            struct sockaddr_un sa;
-            memset(&sa, 0, sizeof sa);
-            sa.sun_family = AF_UNIX;
-            snprintf(sa.sun_path, sizeof sa.sun_path, "%s", sock);
-            running = (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0);
-            close(fd);
+        running = proc_has("trim-preview-server");
+        if (!running) {
+            int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+            if (fd >= 0) {
+                struct sockaddr_un sa;
+                memset(&sa, 0, sizeof sa);
+                sa.sun_family = AF_UNIX;
+                snprintf(sa.sun_path, sizeof sa.sun_path, "%s", sock);
+                running = (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0);
+                close(fd);
+            }
         }
     }
     sb_printf(out, "{\"installed\":%s,\"running\":%s,\"name\":\"飞牛预览\"}",
@@ -7722,8 +7749,24 @@ static void on_signal(int sig) { (void)sig; g_stop = 1; }
  * 接口：POST /api/v1/trimapp，token 由系统通过 TRIM_API_TOKEN 注入。 */
 static int auth_shared_roots(char paths[][PATH_MAX], int max) {
     const char *tok = getenv("TRIM_API_TOKEN");
+    char tokbuf[4096];
     if (!tok || !*tok) {
-        fprintf(stderr, "xuanlan auth: 未注入 TRIM_API_TOKEN，无法查询授权目录\n");
+        const char *vardir = getenv("TRIM_PKGVAR");
+        if (vardir && *vardir) {
+            char tp[1200];
+            snprintf(tp, sizeof tp, "%s/api_token", vardir);
+            FILE *f = fopen(tp, "r");
+            if (f) {
+                size_t n = fread(tokbuf, 1, sizeof tokbuf - 1, f);
+                fclose(f);
+                while (n && (tokbuf[n-1] == '\n' || tokbuf[n-1] == '\r')) n--;
+                tokbuf[n] = 0;
+                if (n) tok = tokbuf;
+            }
+        }
+    }
+    if (!tok || !*tok) {
+        fprintf(stderr, "xuanlan auth: 未注入 TRIM_API_TOKEN 且无 api_token 缓存，无法查询授权目录\n");
         return 0;
     }
     const char *appdir = getenv("TRIM_APPDEST");

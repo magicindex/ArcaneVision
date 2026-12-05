@@ -198,6 +198,9 @@
     border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;
     padding:3px 5px;background:rgba(255,255,255,.04);
   }
+  .svc-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;
+    background:#ef4444;vertical-align:middle;box-shadow:0 0 4px rgba(239,68,68,.5)}
+  .svc-dot.on{background:#34d399;box-shadow:0 0 6px rgba(52,211,153,.65)}
   .authnotice{display:none;align-items:flex-start;gap:8px;max-width:980px;margin:12px auto 0;padding:10px 14px;
     border-radius:10px;font-size:12px;line-height:1.6;color:#ffe6b8;background:rgba(251,191,36,.1);
     border:1px solid rgba(251,191,36,.35)}
@@ -4085,9 +4088,6 @@
     '<label class="admrow" id="allRow"><input type="checkbox" id="showAll">全盘视角（管理员）' +
     '<span class="hint2">默认关闭；开启后可选择任意目录</span></label>' +
     '<div class="acl" id="aclList"></div></section>' +
-    '<section class="scard" id="restartCard"><h3>服务</h3>' +
-    '<div class="hint">重启只重启玄览服务，索引、授权和设置都会保留，不需要去应用中心重启。</div>' +
-    '<div class="scanpickbar"><button class="act primary" id="restartBtn" type="button">重启玄览</button></div></section>' +
     '<section class="scard" id="searchCard"><h3>高级搜索</h3>' +
     '<label class="admrow" id="searchMultiRow"><input type="checkbox" id="searchMulti" checked>启用多词搜索' +
     '<span class="hint2">默认开启；多个关键词用分隔符分开，引号内保留空格作为精确词组</span></label>' +
@@ -4100,7 +4100,8 @@
     '<label class="admrow"><input type="checkbox" id="searchOrdered">按出现顺序匹配' +
     '<span class="hint2">默认任意顺序；开启后词必须按输入顺序出现</span></label>' +
     '<div class="hint" id="searchHelp">示例：<code>量子 计算</code> 同时命中两个词；<code>"量子 计算"</code> 精确匹配连续词组；<code>量子,计算</code>、<code>量子，计算</code>、<code>量子、计算</code> 在默认分隔方式下等价；连续分隔符会合并。切换「单一命中」时，任一词出现即返回。</div></section></div>' +
-    '<div class="foot"><button class="act" id="setClose">关闭</button>' +
+    '<div class="foot"><button class="act" id="restartBtn" type="button"><span class="svc-dot" id="restartDot"></span>重启玄览</button>' +
+    '<span class="sp"></span><button class="act" id="setClose">关闭</button>' +
     '<button class="act primary" id="setSave">保存</button></div></div>';
   document.body.appendChild(setmask);
   {
@@ -4478,7 +4479,7 @@
       if (card) card.style.display = isAdmin ? '' : 'none';
       if (state && state.authMode) {
         // 商店版：包用户 + 授权目录，隐藏 root 专属/不适用的设置
-        ['#scanCard', '#remoteCard', '#teamRow', '#usbRow', '#rebuildCard', '#rangeCard'].forEach(sel => {
+        ['#scanCard', '#remoteCard', '#teamRow', '#usbRow', '#rebuildCard', '#rangeCard', '#localRow', '#localRangeBlock'].forEach(sel => {
           const el = setmask.querySelector(sel);
           if (!el) return;
           const sec = el.closest('section.scard') || el;
@@ -4502,6 +4503,10 @@
             lc.insertBefore(hint, anchor);
           }
           hint.textContent = '目录与读写权限由飞牛「应用中心 → 玄览 → 设置 → 可访问文件」授权；修改后重启玄览生效。';
+          const ar = setmask.querySelector('#aclRefresh');
+          if (ar) { ar.textContent = '刷新列表'; ar.onclick = async () => { try { await fetch(API + 'restart', { method: 'POST' }); } catch (e) {} setTimeout(() => location.reload(), 2500); }; }
+          const br = setmask.querySelector('#rebuildLocal');
+          if (br) br.textContent = '重建索引';
           let list = lc.querySelector('#authLocalList');
           if (!list) {
             list = document.createElement('div');
@@ -5263,10 +5268,12 @@
 
   let lastUsbEnabled = false;
   function status(){
+    const rd = document.getElementById('restartDot');
     fetch(API + 'status').then(r=>{
       if (!r.ok) throw new Error('auth');
       return r.json();
     }).then(d=>{
+      if (rd) rd.classList.add('on');
       state = d;
       const recs = d.records || 0;
       const u = d.usb || {};
@@ -5318,7 +5325,7 @@
         dot.className = 'dot'; stext.textContent = '就绪'; prog.classList.add('hide');
         avatarState('ok');
       }
-    }).catch(()=>{ dot.className='dot bad'; stext.textContent='未登录/认证失败'; avatarState('bad'); });
+    }).catch(()=>{ if (rd) rd.classList.remove('on'); dot.className='dot bad'; stext.textContent='未登录/认证失败'; avatarState('bad'); });
   }
 
   const qclear = document.getElementById('qclear');

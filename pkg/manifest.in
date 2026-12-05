@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.10：设置页新增「重启玄览」按钮，内部 exec 重启服务，无需到应用中心重启。"""
+changelog                    = """0.11.16：版本号递增；原版保持 root 全盘、本地卷与统一网关功能。"""
 checksum                     = @CHECKSUM@
