@@ -1042,6 +1042,19 @@ make install    # 装到 /usr/local/bin
 
 只需要 gcc 或 clang。
 
+### 两个版本
+
+从 0.11.10 起同一份代码输出两个独立版本（包名不同，可同时安装）：
+
+| 版本 | 包名 / 入口 | 权限 | 构建命令 |
+| --- | --- | --- | --- |
+| 原版（本地 root 全盘） | `xuanlan`，统一网关 `/app/xuanlan/`，端口 8971 | `run-as: root`，全盘索引，raw ext4 / fanotify / USB / 远程挂载 | `APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.10 bash scripts/build-fpk.sh` |
+| 飞牛商店版 | `com.cyberzero.xuanlan`，端口入口 8972（同时保留网关入口） | `run-as: package`，只索引管理员授权目录，按飞牛 ACL 过滤 | `APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.10 bash scripts/build-fpk.sh` |
+
+- 原版产物：`dist/xuanlan_0.11.10_amd64.fpk`（裸包名 `dist/xuanlan.fpk`）
+- 商店版产物：`dist/com.cyberzero.xuanlan_0.11.10_amd64.fpk`（裸包名 `dist/com.cyberzero.xuanlan.fpk`）
+- 两者数据目录、systemd/应用中心记录、端口互不影响，可并存。
+
 ### FPK 打包与上架签名
 
 ```

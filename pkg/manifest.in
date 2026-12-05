@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.7：商店版增加网关 applaunchname 入口（去点号），保留端口入口；本地 root 版保持全盘索引。"""
+changelog                    = """0.11.10：设置页新增「重启玄览」按钮，内部 exec 重启服务，无需到应用中心重启。"""
 checksum                     = @CHECKSUM@

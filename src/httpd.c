@@ -267,6 +267,8 @@ static uint64_t g_idle_prev_sectors;
 static int g_acl_uid = -1;      /* >=0 时按该 uid 过滤不可见目录 */
 static int g_auth_mode;         /* 非 root（商店包）：包用户 + 管理员授权目录 */
 static int g_auth_required;     /* 尚无授权目录，UI 提示管理员授权 */
+static volatile sig_atomic_t g_restart;   /* 设置页「重启玄览」：响应后 exec 自身 */
+extern char **g_argv;
 static volatile int g_building;
 static volatile int g_failed;
 static volatile int g_cur_vol = -1;
@@ -3632,6 +3634,7 @@ done:
 static size_t unique_ref_paths(const ref_t *refs, size_t nref, int uid, int admin,
                                char paths[][512], int nsc, const query_route_t *route) {
     if (!refs || !nref) return 0;
+    size_t c_del=0, c_team=0, c_stat=0, c_pd=0, c_scope=0, c_pf=0, c_remote=0;
     size_t cap = 1;
     while (cap < nref * 2 + 1) cap <<= 1;
     char **tab = calloc(cap, sizeof(char *));
@@ -3640,12 +3643,12 @@ static size_t unique_ref_paths(const ref_t *refs, size_t nref, int uid, int admi
     for (size_t i = 0; i < nref; i++) {
         char path[8192];
         snap_path(&refs[i].v->sn, refs[i].id, path, sizeof path);
-        if (live_is_deleted(path) || route_delta_deleted(route, path)) continue;
-        if (!g_team_enabled && team_path(path)) continue;
+        if (live_is_deleted(path) || route_delta_deleted(route, path)) { c_del++; continue; }
+        if (!g_team_enabled && team_path(path)) { c_team++; continue; }
         vol_t *rv = remote_vol_for_path(path);
         int remote_ok = rv && remote_volume_allows(uid, admin, rv);
         struct stat st;
-        if (stat(path, &st) != 0) continue;
+        if (stat(path, &st) != 0) { c_stat++; continue; }
         int is_dir = S_ISDIR(st.st_mode);
         if (uid >= 0) {
             char pd[8192];
@@ -3656,12 +3659,12 @@ static size_t unique_ref_paths(const ref_t *refs, size_t nref, int uid, int admi
             int team_ok = team_path(path);
             if (!remote_ok) {
                 if (!admin && !team_ok && system_path(path)) continue;
-                if (!admin && !perm_dir_listable((uid_t)uid, pd)) continue;
+                if (!admin && !perm_dir_listable((uid_t)uid, pd)) { c_pd++; continue; }
                 if (!team_ok && nsc >= 0 && strncmp(path, "/vol00/", 7) != 0 &&
-                    !scope_allows(paths, nsc, path)) continue;
+                    !scope_allows(paths, nsc, path)) { c_scope++; continue; }
             }
-            if (remote_ok && rv && !remote_path_allows(uid, admin, path, &st, rv)) continue;
-            if (!is_dir && !remote_ok && !perm_mode_readable((uid_t)uid, path, &st)) continue;
+            if (remote_ok && rv && !remote_path_allows(uid, admin, path, &st, rv)) { c_remote++; continue; }
+            if (!is_dir && !remote_ok && !perm_mode_readable((uid_t)uid, path, &st)) { c_pf++; continue; }
         }
         uint64_t h = 1469598103934665603ull;
         for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
@@ -3677,6 +3680,8 @@ static size_t unique_ref_paths(const ref_t *refs, size_t nref, int uid, int admi
     }
     for (size_t k = 0; k < cap; k++) free(tab[k]);
     free(tab);
+    fprintf(stderr, "xuanlan unique: nref=%zu del=%zu team=%zu stat=%zu pd=%zu scope=%zu pf=%zu remote=%zu uniq=%zu\n",
+            nref, c_del, c_team, c_stat, c_pd, c_scope, c_pf, c_remote, unique);
     return unique;
 }
 
@@ -3763,10 +3768,13 @@ static void handle_search(sbuf *out, const char *qs, int uid, int admin) {
 
     char (*sc)[512] = xmalloc(sizeof(char[512]) * SCOPE_MAX);
     int nsc = -1;
-    if (uid >= 0) nsc = scope_load(uid, sc, SCOPE_MAX);
+    /* 商店版权限以飞牛授权/ACL 为准：不再应用应用内「本地检索范围」scope */
+    if (uid >= 0 && !g_auth_mode) nsc = scope_load(uid, sc, SCOPE_MAX);
 
     query_route_t route;
     route_for_uid(uid, admin, &route);
+    fprintf(stderr, "xuanlan search: uid=%d admin=%d route=%d missing=%d nsc=%d q=%s\n",
+            uid, admin, route.n, route.missing, nsc, q);
     if (route.missing) {
         sb_puts(out, "{\"error\":\"isolated index not ready\",\"total\":0,"
                      "\"truncated\":false,\"items\":[]}");
@@ -6611,6 +6619,14 @@ static void handle_client(int fd) {
         handle_search(&body, qs, uid, admin);
     } else if (!strcmp(pathonly, "/api/me")) {
         handle_me(&body, uid, uid_src ? uid_src : (uid >= 0 ? "env" : "none"), hdr_user, admin);
+    } else if (!strcmp(pathonly, "/api/restart")) {
+        if (!admin) {
+            code = 403;
+            sb_puts(&body, "{\"error\":\"需要管理员权限\"}");
+        } else {
+            sb_puts(&body, "{\"ok\":true}");
+            g_restart = 1;
+        }
     } else if (!strcmp(pathonly, "/api/status")) {
         handle_status(&body);
     } else if (!strcmp(pathonly, "/api/rebuild")) {
@@ -8015,6 +8031,11 @@ int httpd_serve(const xl_svc_opts *o) {
     for (int i = 0; i < nls; i++) { pfd[i].fd = ls[i]; pfd[i].events = POLLIN; }
 
     while (!g_stop) {
+        if (g_restart) {
+            fprintf(stderr, "xuanlan serve: 内部重启，exec %s\n", g_argv && g_argv[0] ? g_argv[0] : "self");
+            if (g_argv) execv("/proc/self/exe", g_argv);
+            _exit(1);
+        }
         int pr = poll(pfd, (nfds_t)nls, 1000);
         if (pr < 0) {
             if (errno == EINTR) continue;

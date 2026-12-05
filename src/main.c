@@ -221,6 +221,8 @@ static int cmd_units(int argc, char **argv) {
     return 2;
 }
 
+char **g_argv = NULL;   /* 内部重启用：execv(/proc/self/exe, g_argv) */
+
 int main(int argc, char **argv) {
     if (argc < 2) { usage(); return 2; }
     const char *cmd = argv[1];
@@ -336,6 +338,7 @@ int main(int argc, char **argv) {
             else if (!strcmp(argv[i], "--no-tcp")) o.no_tcp = 1;
             else { fprintf(stderr, "xuanlan: unknown option %s\n", argv[i]); return 2; }
         }
+        g_argv = argv;
         return httpd_serve(&o);
     }
 

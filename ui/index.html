@@ -4085,6 +4085,9 @@
     '<label class="admrow" id="allRow"><input type="checkbox" id="showAll">全盘视角（管理员）' +
     '<span class="hint2">默认关闭；开启后可选择任意目录</span></label>' +
     '<div class="acl" id="aclList"></div></section>' +
+    '<section class="scard" id="restartCard"><h3>服务</h3>' +
+    '<div class="hint">重启只重启玄览服务，索引、授权和设置都会保留，不需要去应用中心重启。</div>' +
+    '<div class="scanpickbar"><button class="act primary" id="restartBtn" type="button">重启玄览</button></div></section>' +
     '<section class="scard" id="searchCard"><h3>高级搜索</h3>' +
     '<label class="admrow" id="searchMultiRow"><input type="checkbox" id="searchMulti" checked>启用多词搜索' +
     '<span class="hint2">默认开启；多个关键词用分隔符分开，引号内保留空格作为精确词组</span></label>' +
@@ -4475,7 +4478,7 @@
       if (card) card.style.display = isAdmin ? '' : 'none';
       if (state && state.authMode) {
         // 商店版：包用户 + 授权目录，隐藏 root 专属/不适用的设置
-        ['#scanCard', '#remoteCard', '#teamRow', '#usbRow', '#rebuildCard'].forEach(sel => {
+        ['#scanCard', '#remoteCard', '#teamRow', '#usbRow', '#rebuildCard', '#rangeCard'].forEach(sel => {
           const el = setmask.querySelector(sel);
           if (!el) return;
           const sec = el.closest('section.scard') || el;
@@ -4483,25 +4486,33 @@
         });
         const rh = setmask.querySelector('#rebuildCard h3');
         if (rh) rh.textContent = '自动重建索引';
-        // 授权目录卡片：显示管理员在应用中心授予的目录与索引状态
-        let ac = setmask.querySelector('#authCard');
-        if (!ac) {
-          ac = document.createElement('section');
-          ac.className = 'scard';
-          ac.id = 'authCard';
-          const first = setmask.querySelector('.scard');
-          if (first && first.parentNode) first.parentNode.insertBefore(ac, first);
-          else setmask.appendChild(ac);
-        }
+        // 合并：授权目录并入「本地检索」卡片；检索范围/权限以飞牛授权为主
         const vols = state.volumes || [];
         const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-        ac.innerHTML = '<h3>授权目录</h3>' +
-          '<div class="hint">由管理员在「应用中心 → 玄览 → 设置 → 可访问文件」中授权；修改后重启玄览生效。</div>' +
-          '<div class="scanlist">' +
-          (vols.length ? vols.map(v => '<div class="hint">' + esc(v.root) + ' · ' +
+        const lc = setmask.querySelector('#localCard');
+        if (lc) {
+          const h = lc.querySelector('h3');
+          if (h) h.textContent = '本地检索 / 授权目录';
+          let hint = lc.querySelector('#authLocalHint');
+          if (!hint) {
+            hint = document.createElement('div');
+            hint.id = 'authLocalHint';
+            hint.className = 'hint';
+            const anchor = lc.querySelector('.admrow') || lc.querySelector('.hint');
+            lc.insertBefore(hint, anchor);
+          }
+          hint.textContent = '目录与读写权限由飞牛「应用中心 → 玄览 → 设置 → 可访问文件」授权；修改后重启玄览生效。';
+          let list = lc.querySelector('#authLocalList');
+          if (!list) {
+            list = document.createElement('div');
+            list.id = 'authLocalList';
+            list.className = 'scanlist';
+            hint.parentNode.insertBefore(list, hint.nextSibling);
+          }
+          list.innerHTML = (vols.length ? vols.map(v => '<div class="hint">' + esc(v.root) + ' · ' +
             (v.ok ? (v.records || 0).toLocaleString() + ' 条' : '不可用') + '</div>').join('')
-            : '<div class="hint">尚未检测到授权目录。</div>') +
-          '</div>';
+            : '<div class="hint">尚未检测到授权目录。</div>');
+        }
       }
       const sm = setmask.querySelector('#scanMode');
       if (sm) sm.value = settings.scanMode || 'shared';
@@ -4517,7 +4528,14 @@
           x.classList.toggle('on', x.dataset.mode === m));
         renderScanCandidates();
       };
-      if (sm) sm.onchange = syncScan;
+      const rb = setmask.querySelector('#restartBtn');
+      if (rb) rb.onclick = async () => {
+        rb.disabled = true;
+        rb.textContent = '重启中…';
+        try { await fetch(API + 'restart', { method: 'POST' }); } catch (e) {}
+        setTimeout(() => location.reload(), 2500);
+      };
+            if (sm) sm.onchange = syncScan;
       syncScan();
       renderScanStatus();
       renderRemoteList();
