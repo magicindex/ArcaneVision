@@ -6283,7 +6283,20 @@ static int cgi_uid_from_cookie(const char *cookie, const char *host) {
     sa.sun_family = AF_UNIX;
     snprintf(sa.sun_path, sizeof sa.sun_path, "%s", sock);
     if (connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) { close(fd); return -1; }
-    const char *h = (host && *host) ? host : "localhost";
+    /* CGI 的会话校验按登录站点 Host；应用端口与登录端口不同，Host 不能带 :8972 */
+    char hbuf[256];
+    snprintf(hbuf, sizeof hbuf, "%s", (host && *host) ? host : "localhost");
+    {
+        char *c = NULL;
+        if (hbuf[0] == '[') {
+            char *rb = strchr(hbuf, ']');
+            if (rb && rb[1] == ':') c = rb + 1;
+        } else {
+            c = strrchr(hbuf, ':');
+        }
+        if (c) *c = 0;
+    }
+    const char *h = hbuf;
     char req[8192];
     int n = snprintf(req, sizeof req,
         "GET /cgi/user/info HTTP/1.0\r\nHost: %.200s\r\nAccept-Encoding: identity\r\n"
@@ -7754,16 +7767,22 @@ static int auth_shared_roots(char paths[][PATH_MAX], int max) {
 int httpd_serve(const xl_svc_opts *o) {
     detect_transcode();
     {
-        /* 应用安装目录名即包名：/vol1/@appcenter/<appname> → /app/<appname> */
-        const char *ad = getenv("TRIM_APPDEST");
-        const char *base = NULL;
-        if (ad && *ad) {
-            base = strrchr(ad, '/');
-            base = base ? base + 1 : ad;
-        }
-        if (base && *base && strlen(base) + 6 < sizeof g_gw_prefix) {
-            snprintf(g_gw_prefix, sizeof g_gw_prefix, "/app/%s", base);
+        /* 统一网关前缀：优先 XL_GW_PREFIX（商店版用去点号的名字），否则按安装目录名 */
+        const char *gp = getenv("XL_GW_PREFIX");
+        if (gp && *gp && strlen(gp) < sizeof g_gw_prefix) {
+            snprintf(g_gw_prefix, sizeof g_gw_prefix, "%s", gp);
             g_gw_prefix_len = strlen(g_gw_prefix);
+        } else {
+            const char *ad = getenv("TRIM_APPDEST");
+            const char *base = NULL;
+            if (ad && *ad) {
+                base = strrchr(ad, '/');
+                base = base ? base + 1 : ad;
+            }
+            if (base && *base && strlen(base) + 6 < sizeof g_gw_prefix) {
+                snprintf(g_gw_prefix, sizeof g_gw_prefix, "/app/%s", base);
+                g_gw_prefix_len = strlen(g_gw_prefix);
+            }
         }
     }
     {

@@ -55,7 +55,10 @@ fi
 mkdir -p "${DATA_DIR}/idx" "${DATA_DIR}/logs" || true
 echo "xuanlan: launching port=${PORT} roots=${ROOTS}" >&2
 
-# 商店版（包用户）走端口服务入口，必须监听 0.0.0.0；本地 root 版仍只监听回环
+# 统一网关前缀：包名里的点号在 /app/ 路径里会 404，商店版改用去点号的名字
+PKG_NAME="$(basename "${APP_DIR}")"
+GW_NAME="${PKG_NAME//./-}"
+export XL_GW_PREFIX="/app/${GW_NAME}"
 BIND="127.0.0.1"
 [ "$(id -u)" != "0" ] && BIND="0.0.0.0"
 exec "${APP_DIR}/bin/xuanlan" serve \
