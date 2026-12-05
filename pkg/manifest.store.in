@@ -1,9 +1,19 @@
 appname                      = xuanlan
 version                      = @VERSION@
 display_name                 = 玄览（商店版）
-desc                         = """飞牛本地文件索引与检索。
+desc                         = """玄览（Arcane Vision）是飞牛 fnOS 上的本地文件索引与检索工具。
 
-应用以独立包用户运行。管理员在应用中心为玄览授权要索引的目录后，应用读取授权目录建立索引；支持多目录统一搜索、类型筛选，以及图片/PDF/EPUB/Markdown/视频预览。结果按飞牛账号与目录权限过滤；不连接云端，不上传数据。"""
+安装后由管理员在「应用中心 → 玄览 → 可访问文件」授权要索引的目录，玄览只读取这些授权目录建立本地索引，不访问授权范围外的文件，不连接云端、不上传任何数据。
+
+主要功能：
+· 多目录统一搜索：文件名、路径、类型、修改时间组合筛选；
+· 类型筛选：文件夹、PDF、Word、表格、演示、文本、代码、图片、视频、音频、压缩包；
+· 在线预览：图片、PDF、EPUB、Markdown 内置预览，Office 文档可调用飞牛文档服务，视频/音频支持内置播放与在线预览；
+· 打开方式关联：文档、表格、幻灯片、PDF、图片、音频、视频、压缩包可分别指定打开方式；
+· 设置页可查看每个授权目录的可读/可写与索引状态，并可软件内重启服务。
+
+权限说明：应用以独立包用户运行，不使用 root；搜索结果按当前登录的飞牛账号与目录 ACL 过滤，不同用户只能看到自己有权限的文件。首次安装后请先在应用中心授权目录，再打开玄览建立索引。"""
+
 source                       = thirdparty
 platform                     = x86
 maintainer                   = cyberzero
@@ -15,5 +25,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.25：修复软重启后 token 过期导致「等待授权目录 · 0 条」；重启改走应用中心，重新注入 token。"""
+changelog                    = """0.11.26：更新商店版软件简介，补充授权目录、搜索、预览与权限说明。"""
 checksum                     = @CHECKSUM@
