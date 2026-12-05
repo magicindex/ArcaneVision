@@ -5245,7 +5245,10 @@
 
   let lastUsbEnabled = false;
   function status(){
-    fetch(API + 'status').then(r=>r.json()).then(d=>{
+    fetch(API + 'status').then(r=>{
+      if (!r.ok) throw new Error('auth');
+      return r.json();
+    }).then(d=>{
       state = d;
       const recs = d.records || 0;
       const u = d.usb || {};
@@ -5297,7 +5300,7 @@
         dot.className = 'dot'; stext.textContent = '就绪'; prog.classList.add('hide');
         avatarState('ok');
       }
-    }).catch(()=>{ dot.className='dot bad'; stext.textContent='未连接'; avatarState('bad'); });
+    }).catch(()=>{ dot.className='dot bad'; stext.textContent='未登录/认证失败'; avatarState('bad'); });
   }
 
   const qclear = document.getElementById('qclear');

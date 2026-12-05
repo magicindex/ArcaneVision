@@ -6270,7 +6270,7 @@ static void id_cache_put(const char *cookie, int uid) {
     pthread_mutex_unlock(&g_idm);
 }
 
-static int cgi_uid_from_cookie(const char *cookie) {
+static int cgi_uid_from_cookie(const char *cookie, const char *host) {
     const char *sock = getenv("XL_CGI_SOCK");
     if (!sock || !*sock) sock = "/var/run/trim_http_cgi.socket";
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -6283,10 +6283,11 @@ static int cgi_uid_from_cookie(const char *cookie) {
     sa.sun_family = AF_UNIX;
     snprintf(sa.sun_path, sizeof sa.sun_path, "%s", sock);
     if (connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) { close(fd); return -1; }
+    const char *h = (host && *host) ? host : "localhost";
     char req[8192];
     int n = snprintf(req, sizeof req,
-        "GET /cgi/user/info HTTP/1.0\r\nHost: localhost\r\nAccept-Encoding: identity\r\n"
-        "Connection: close\r\nCookie: %.4000s\r\n\r\n", cookie);
+        "GET /cgi/user/info HTTP/1.0\r\nHost: %.200s\r\nAccept-Encoding: identity\r\n"
+        "Connection: close\r\nCookie: %.4000s\r\n\r\n", h, cookie);
     if (n <= 0 || write(fd, req, (size_t)n) != n) { close(fd); return -1; }
     char buf[65536];
     size_t got = 0;
@@ -6527,10 +6528,12 @@ static void handle_client(int fd) {
     }
     if (uid < 0) {
         char cookie[4096];
+        char reqhost[256] = "";
+        header_str(req, "host:", reqhost, sizeof reqhost);
         if (header_cookie(req, cookie, sizeof cookie) > 0) {
             int cu = id_cache_get(cookie);
             if (cu == -2) {
-                cu = cgi_uid_from_cookie(cookie);
+                cu = cgi_uid_from_cookie(cookie, reqhost);
                 if (cu >= 0) id_cache_put(cookie, cu);
             }
             if (cu >= 0) { uid = cu; uid_src = "cookie"; }

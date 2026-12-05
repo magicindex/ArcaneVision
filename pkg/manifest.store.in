@@ -15,5 +15,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.3：设置页显示管理员授权的目录与索引状态；商店版端口服务入口；包用户运行 + 授权目录；关闭 raw ext4/fanotify/USB/远程挂载。"""
+changelog                    = """0.11.4：修复商店版端口入口登录态校验（按请求 Host 换取用户），状态/搜索/授权目录卡片恢复正常；包用户 + 授权目录；关闭 root 专属功能。"""
 checksum                     = @CHECKSUM@
