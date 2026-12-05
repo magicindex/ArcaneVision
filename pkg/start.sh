@@ -57,8 +57,11 @@ echo "xuanlan: launching port=${PORT} roots=${ROOTS}" >&2
 
 # 统一网关前缀：包名里的点号在 /app/ 路径里会 404，商店版改用去点号的名字
 PKG_NAME="$(basename "${APP_DIR}")"
-GW_NAME="${PKG_NAME//./-}"
-export XL_GW_PREFIX="/app/${GW_NAME}"
+if [ "$(id -u)" = "0" ]; then
+    export XL_GW_PREFIX="/app/${PKG_NAME}"
+else
+    export XL_GW_PREFIX="/app/${PKG_NAME//./-}-main"
+fi
 BIND="127.0.0.1"
 [ "$(id -u)" != "0" ] && BIND="0.0.0.0"
 exec "${APP_DIR}/bin/xuanlan" serve \

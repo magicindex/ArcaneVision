@@ -6270,7 +6270,7 @@ static void id_cache_put(const char *cookie, int uid) {
     pthread_mutex_unlock(&g_idm);
 }
 
-static int cgi_uid_from_cookie(const char *cookie, const char *host) {
+static int cgi_query_uid(const char *cookie, const char *host) {
     const char *sock = getenv("XL_CGI_SOCK");
     if (!sock || !*sock) sock = "/var/run/trim_http_cgi.socket";
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -6322,6 +6322,31 @@ static int cgi_uid_from_cookie(const char *cookie, const char *host) {
     if (*p < '0' || *p > '9') return -1;
     return atoi(p);
 }
+
+static int cgi_uid_from_cookie(const char *cookie, const char *host) {
+    char bare[256];
+    snprintf(bare, sizeof bare, "%s", (host && *host) ? host : "localhost");
+    {
+        char *c = NULL;
+        if (bare[0] == '[') {
+            char *rb = strchr(bare, ']');
+            if (rb && rb[1] == ':') c = rb + 1;
+        } else {
+            c = strrchr(bare, ':');
+        }
+        if (c) *c = 0;
+    }
+    char h5666[300], h5667[300];
+    snprintf(h5666, sizeof h5666, "%s:5666", bare);
+    snprintf(h5667, sizeof h5667, "%s:5667", bare);
+    const char *cand[3] = { bare, h5666, h5667 };
+    for (int i = 0; i < 3; i++) {
+        int uid = cgi_query_uid(cookie, cand[i]);
+        if (uid >= 0) return uid;
+    }
+    return -1;
+}
+
 
 
 /* 诊断用：只打印头名，不打印值，且每进程仅一次 */
