@@ -5109,6 +5109,26 @@ static void handle_settings_get(sbuf *out, int uid, int admin, int all) {
         sb_printf(out, "%s", tmp.p ? tmp.p : "{\"paths\":[]}");
         free(tmp.p);
     }
+    /* 飞牛授权目录及状态：供设置页“授权飞牛目录”展示 */
+    sb_puts(out, ",\"authorized\":[");
+    {
+        int af = 0;
+        pthread_rwlock_rdlock(&g_rw);
+        for (int i = 0; i < g_nvols; i++) {
+            vol_t *v = &g_vols[i];
+            if (af++) sb_puts(out, ",");
+            sb_puts(out, "{\"path\":\"");
+            sb_json(out, v->root, strlen(v->root));
+            sb_printf(out, "\",\"read\":%s,\"write\":%s,\"records\":%llu,\"state\":\"%s\",\"usb\":%s}",
+                      access(v->root, R_OK) == 0 ? "true" : "false",
+                      access(v->root, W_OK) == 0 ? "true" : "false",
+                      (unsigned long long)v->records,
+                      v->ok ? (v->building ? "building" : "ok") : "missing",
+                      v->usb ? "true" : "false");
+        }
+        pthread_rwlock_unlock(&g_rw);
+    }
+    sb_puts(out, "]");
     sb_puts(out, "}");
     free(sc);
     free(buf);
