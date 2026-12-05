@@ -265,6 +265,8 @@ static uint64_t g_idle_since;
 static uint64_t g_idle_prev_ms;
 static uint64_t g_idle_prev_sectors;
 static int g_acl_uid = -1;      /* >=0 时按该 uid 过滤不可见目录 */
+static int g_auth_mode;         /* 非 root（商店包）：包用户 + 管理员授权目录 */
+static int g_auth_required;     /* 尚无授权目录，UI 提示管理员授权 */
 static volatile int g_building;
 static volatile int g_failed;
 static volatile int g_cur_vol = -1;
@@ -1265,7 +1267,7 @@ static int build_one(int vi, int verbose) {
     uint64_t t0 = now_ms();
     int rc;
     char dev[256];
-    int no_raw = getenv("XL_NO_RAW") != NULL;
+    int no_raw = getenv("XL_NO_RAW") != NULL || geteuid() != 0;
     if (!no_raw && scan_include_team()) {
         if (verbose) fprintf(stderr, "xuanlan: 启用 @team，改用目录遍历\n");
         no_raw = 1;
@@ -2030,6 +2032,7 @@ static void start_team_build(void) {
 }
 
 static void start_build(void) {
+    if (!g_nvols) return;
     if (g_building) return;
     pthread_t th;
     g_building = 1;
@@ -5929,7 +5932,11 @@ static void handle_status(sbuf *out) {
     else sb_puts(out, "ready");
     sb_puts(out, "\",\"index_dir\":\"");
     sb_json(out, g_idx_dir, strlen(g_idx_dir));
-    sb_puts(out, "\",\"volumes\":[");
+    sb_puts(out, "\",\"authMode\":");
+    sb_puts(out, g_auth_mode ? "true" : "false");
+    sb_puts(out, ",\"needAuth\":");
+    sb_puts(out, (g_auth_mode && g_auth_required) ? "true" : "false");
+    sb_puts(out, ",\"volumes\":[");
     pthread_rwlock_rdlock(&g_rw);
     struct { uint64_t records, ms, at; int vols, building; } ss[4] = {{0}};
     cur_vol = g_cur_vol;
@@ -7645,12 +7652,101 @@ static int listen_unix(const char *path) {
         close(fd);
         return -1;
     }
-    chmod(path, 0660);
-    if (g_www_gid != (gid_t)-1) chown(path, 0, g_www_gid);
+    /* 网关（nginx worker）以 www-data 运行；包用户无法 chown 给 www-data，
+     * 因此放开连接权限，并在 accept 时用 SO_PEERCRED 只允许 root/www-data。 */
+    chmod(path, 0666);
+    if (geteuid() == 0 && g_www_gid != (gid_t)-1) chown(path, 0, g_www_gid);
     return fd;
 }
 
 static void on_signal(int sig) { (void)sig; g_stop = 1; }
+
+/* 商店版以包用户运行：向飞牛开放接口查询管理员授予本应用的共享目录。
+ * 接口：POST /api/v1/trimapp，token 由系统通过 TRIM_API_TOKEN 注入。 */
+static int auth_shared_roots(char paths[][PATH_MAX], int max) {
+    const char *tok = getenv("TRIM_API_TOKEN");
+    if (!tok || !*tok) {
+        fprintf(stderr, "xuanlan auth: 未注入 TRIM_API_TOKEN，无法查询授权目录\n");
+        return 0;
+    }
+    const char *appdir = getenv("TRIM_APPDEST");
+    char app[128] = "xuanlan";
+    if (appdir && *appdir) {
+        const char *b = strrchr(appdir, '/');
+        b = b ? b + 1 : appdir;
+        snprintf(app, sizeof app, "%s", b);
+    }
+    char body[600];
+    snprintf(body, sizeof body,
+             "{\"reqId\":\"1\",\"req\":\"trim.file.getSharedAccessibleFolders\",\"appName\":\"%s\",\"data\":{}}",
+             app);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return 0;
+    struct timeval tv = { 3, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sun_family = AF_UNIX;
+    const char *sock = "/var/run/trim_open_gateway_apiscope.socket";
+    if (strlen(sock) >= sizeof sa.sun_path) { close(fd); return 0; }
+    memcpy(sa.sun_path, sock, strlen(sock) + 1);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) {
+        fprintf(stderr, "xuanlan auth: 授权服务连接失败: %s\n", strerror(errno));
+        close(fd);
+        return 0;
+    }
+    char req[1400];
+    int rl = snprintf(req, sizeof req,
+        "POST /api/v1/trimapp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+        "Authorization: Bearer %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+        tok, strlen(body), body);
+    if (rl <= 0 || write_all(fd, req, (size_t)rl) != 0) { close(fd); return 0; }
+    char resp[65536];
+    size_t got = 0;
+    while (got + 1 < sizeof resp) {
+        ssize_t n = read(fd, resp + got, sizeof resp - 1 - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(fd);
+    resp[got] = 0;
+    char *p = strstr(resp, "\r\n\r\n");
+    p = p ? p + 4 : resp;
+    char *code = strstr(p, "\"code\"");
+    if (code) {
+        code = strchr(code, ':');
+        if (code && atoi(code + 1) != 0) {
+            fprintf(stderr, "xuanlan auth: 查询失败: %.300s\n", p);
+            return 0;
+        }
+    }
+    char *pk = strstr(p, "\"paths\"");
+    if (!pk) return 0;
+    char *arr = strchr(pk, '[');
+    if (!arr) return 0;
+    int cnt = 0;
+    char *q = arr + 1;
+    while (*q && *q != ']' && cnt < max) {
+        while (*q && *q != '"' && *q != ']') q++;
+        if (*q != '"') break;
+        q++;
+        char tmp[PATH_MAX];
+        size_t ti = 0;
+        while (*q && *q != '"' && ti + 1 < sizeof tmp) {
+            if (*q == '\\' && q[1]) { q++; tmp[ti++] = *q; }
+            else tmp[ti++] = *q;
+            q++;
+        }
+        tmp[ti] = 0;
+        if (*q == '"') q++;
+        if (tmp[0] == '/') snprintf(paths[cnt++], PATH_MAX, "%s", tmp);
+        while (*q && *q != ',' && *q != ']') q++;
+        if (*q == ',') q++;
+    }
+    fprintf(stderr, "xuanlan auth: 共享授权目录 %d 个\n", cnt);
+    return cnt;
+}
 
 int httpd_serve(const xl_svc_opts *o) {
     detect_transcode();
@@ -7718,10 +7814,28 @@ int httpd_serve(const xl_svc_opts *o) {
         unlink(o->sock_path);
     }
 
-    /* 挂载点列表 */
+    /* 挂载点列表：root 版用自动探测的卷；商店版（包用户）用管理员授权目录 */
     g_nvols = 0;
-    char roots[1024];
-    snprintf(roots, sizeof(roots), "%s", o->roots);
+    g_auth_mode = geteuid() != 0;
+    char roots[4096];
+    roots[0] = 0;
+    if (g_auth_mode) {
+        static char apaths[MAX_VOL][PATH_MAX];
+        int n = auth_shared_roots(apaths, MAX_VOL);
+        size_t used = 0;
+        for (int i = 0; i < n; i++) {
+            size_t l = strlen(apaths[i]);
+            if (used + l + 2 >= sizeof roots) break;
+            if (used) { roots[used++] = ','; }
+            memcpy(roots + used, apaths[i], l);
+            used += l;
+            roots[used] = 0;
+        }
+        g_auth_required = n == 0;
+        fprintf(stderr, "xuanlan serve: 商店模式（包用户），授权目录 %d 个\n", n);
+    } else {
+        snprintf(roots, sizeof(roots), "%s", o->roots);
+    }
     char *save = NULL;
     for (char *r = strtok_r(roots, ",", &save); r && g_nvols < MAX_VOL; r = strtok_r(NULL, ",", &save)) {
         while (*r == ' ') r++;
@@ -7745,7 +7859,18 @@ int httpd_serve(const xl_svc_opts *o) {
         memcpy(v->root, norm, nl + 1);
         const char *base = strrchr(norm, '/');
         base = base ? base + 1 : norm;
-        if (snprintf(v->file, sizeof(v->file), "%s/%s.idx", o->idx_dir, base) >= (int)sizeof(v->file)) {
+        int fn_ok;
+        if (g_auth_mode) {
+            uint64_t h = 1469598103934665603ull;
+            for (const unsigned char *pp = (const unsigned char *)norm; *pp; pp++) {
+                h ^= *pp; h *= 1099511628211ull;
+            }
+            fn_ok = snprintf(v->file, sizeof(v->file), "%s/auth-%016llx.idx", o->idx_dir,
+                             (unsigned long long)h) < (int)sizeof(v->file);
+        } else {
+            fn_ok = snprintf(v->file, sizeof(v->file), "%s/%s.idx", o->idx_dir, base) < (int)sizeof(v->file);
+        }
+        if (!fn_ok) {
             fprintf(stderr, "xuanlan serve: 索引路径过长: %s\n", r);
             continue;
         }
@@ -7758,13 +7883,19 @@ int httpd_serve(const xl_svc_opts *o) {
         }
         g_nvols++;
     }
+    if (g_auth_mode) g_auth_required = (g_nvols == 0);
     g_nvols_local = g_nvols;
-    team_add_volumes();
-    remote_cfg_load();
-    remote_reconcile_mounts();
+    if (!g_auth_mode) {
+        team_add_volumes();
+        remote_cfg_load();
+        remote_reconcile_mounts();
+    }
     if (!g_nvols) {
-        fprintf(stderr, "xuanlan serve: 没有挂载点\n");
-        return 2;
+        if (!g_auth_mode) {
+            fprintf(stderr, "xuanlan serve: 没有挂载点\n");
+            return 2;
+        }
+        fprintf(stderr, "xuanlan serve: 尚未授权索引目录，等待管理员在应用中心授权后重启\n");
     }
 
     signal(SIGPIPE, SIG_IGN);
@@ -7783,6 +7914,7 @@ int httpd_serve(const xl_svc_opts *o) {
 
     int ls[2];
     int nls = 0;
+    int unix_slot = -1;
     if (!o->no_tcp) {
         ls[nls] = listen_tcp(o->bind_addr, o->port);
         if (ls[nls] < 0) fprintf(stderr, "xuanlan serve: TCP %s:%d 绑定失败: %s\n",
@@ -7793,7 +7925,7 @@ int httpd_serve(const xl_svc_opts *o) {
         ls[nls] = listen_unix(o->sock_path);
         if (ls[nls] < 0) fprintf(stderr, "xuanlan serve: socket %s 失败: %s\n",
                                  o->sock_path, strerror(errno));
-        else nls++;
+        else { unix_slot = nls; nls++; }
     }
     if (!nls) return 1;
     if (unit_writer_start() == 0) live_set_event_cb(unit_event_cb, NULL);
@@ -7803,12 +7935,14 @@ int httpd_serve(const xl_svc_opts *o) {
     g_last_rebuild = now_ms();
     rebuild_cfg_load();
     scan_cfg_load();
-    usb_cfg_load();
-    if (g_usb_enabled) usb_sync();
-    if (live_start(o->roots, 1) == 0)
+    if (!g_auth_mode) {
+        usb_cfg_load();
+        if (g_usb_enabled) usb_sync();
+    }
+    if (!g_auth_mode && live_start(o->roots, 1) == 0)
         fprintf(stderr, "xuanlan serve: fanotify 实时增量已启用\n");
     else
-        fprintf(stderr, "xuanlan serve: fanotify 不可用（需 root/CAP_SYS_ADMIN），仅周期对账\n");
+        fprintf(stderr, "xuanlan serve: 商店模式不启用 fanotify/USB/远程挂载，仅周期对账\n");
 
     int need_build = 0;
     for (int i = 0; i < g_nvols_local; i++) {
@@ -7842,7 +7976,18 @@ int httpd_serve(const xl_svc_opts *o) {
         for (int i = 0; i < nls; i++) {
             if (!(pfd[i].revents & POLLIN)) continue;
             int c = accept4(pfd[i].fd, NULL, NULL, SOCK_CLOEXEC);
-            if (c >= 0) enqueue(c);
+            if (c >= 0) {
+                if (i == unix_slot) {
+                    struct ucred uc;
+                    socklen_t ul = sizeof uc;
+                    int ok = getsockopt(c, SOL_SOCKET, SO_PEERCRED, &uc, &ul) == 0;
+                    if (!ok || (uc.uid != 0 && (g_www_uid == (uid_t)-1 || uc.uid != g_www_uid))) {
+                        close(c);
+                        continue;
+                    }
+                }
+                enqueue(c);
+            }
         }
         if (!g_building) {
             if (g_pending_team_rebuild) {
@@ -7873,9 +8018,11 @@ int httpd_serve(const xl_svc_opts *o) {
                 start_build();
             }
         }
-        usb_tick();
-        remote_health_tick();
-        remote_sync_tick();
+        if (!g_auth_mode) {
+            usb_tick();
+            remote_health_tick();
+            remote_sync_tick();
+        }
         {
             /* HLS 客户端断开后 ffmpeg 不能无限占用 NVENC；120 秒无分段请求即回收。 */
             time_t now = time(NULL);

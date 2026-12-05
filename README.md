@@ -1045,8 +1045,15 @@ make install    # 装到 /usr/local/bin
 ### FPK 打包与上架签名
 
 ```
-# 本机 / 本地调试包（appname=xuanlan，端口 8971）
-VERSION=0.10.75 bash scripts/build-fpk.sh
+# 本机 / 本地调试包（root 全盘版，appname=xuanlan，端口 8971）
+APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.0 bash scripts/build-fpk.sh
+
+# 应用中心商店包（包用户 + 管理员授权目录，必须带 STORE=1）
+APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.0 bash scripts/build-fpk.sh
+
+# 商店版上架要求：Web/后台进程不能用 root。应用以包用户运行，
+# 通过 trim.file.getSharedAccessibleFolders 查询管理员在「应用设置 → 授权目录」
+# 中授予的目录，只索引授权目录；raw ext4/fanotify/USB/远程挂载在商店版关闭。
 
 # 应用中心上架包（包名必须与开发者中心应用一致，端口用 8972 避开本机调试版）
 APPNAME=com.cyberzero.xuanlan PORT=8972 VERSION=0.10.75 bash scripts/build-fpk.sh

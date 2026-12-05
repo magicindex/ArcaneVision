@@ -1,3 +1,11 @@
+## 0.11.0
+
+- 商店版改为包用户运行（`run-as: package`），不再创建 root systemd 单元；
+- 接入 `trim.file.getSharedAccessibleFolders`，按管理员授权目录建索引，改用目录遍历；
+- 关闭 raw ext4、fanotify、USB、远程挂载等 root 功能，前端隐藏对应设置；
+- 网关 socket 使用 `SO_PEERCRED` 限制 root/www-data 连接；
+- 未授权目录时显示引导提示；新增 `STORE=1` 打包模式与商店版 manifest/wizard。
+
 ## 0.10.75（正式版）
 
 - 播放器画质按钮改为点击弹出档位菜单（自动 / 1080p / 720p / 480p / 360p），直接选择，不再逐档轮询

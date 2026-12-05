@@ -18,7 +18,8 @@ check_process() { [ -n "${1:-}" ] && kill -0 "${1}" 2>/dev/null; }
 # 避免两个身份共用同一个 unit 互相覆盖。
 UNIT="$(basename "${APP_DIR}").service"
 UNIT_DST="${XL_UNIT_DST:-/etc/systemd/system/${UNIT}}"
-have_systemd() { [ -d /run/systemd/system ]; }
+# 包用户模式下不能写 /etc/systemd/system，改用 PID 方式启停（由应用中心托管）
+have_systemd() { [ -d /run/systemd/system ] && [ "$(id -u)" = "0" ]; }
 
 port_value() {
     local p="${TRIM_SERVICE_PORT:-8971}" v

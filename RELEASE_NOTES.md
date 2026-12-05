@@ -1,56 +1,53 @@
-# 玄览 0.10.75 发布说明
+# 玄览 0.11.0 发布说明
 
-> 发布：2026-12-03 · 适用于飞牛 fnOS（amd64）· 正式版（已签名）
+> 发布：2026-12-05 · 适用于飞牛 fnOS（amd64）· 商店版按审核意见改为包用户运行
 
-0.10.75 把播放器画质按钮从「逐档轮询」改为「点击弹出菜单直接选择」。
+0.11.0 是商店上架合规改造版：**不再以 root 运行 Web 服务或后台监听进程**，改为独立包用户 + 管理员授权目录。
 
-安装包（本地调试，包名 `xuanlan`）：`xuanlan_0.10.75_amd64.fpk`（2,235,539 字节）。
-SHA-256：`c1d45896d9a05ce7e0ff04d54c5f8af02fc73defe19beeebdfc6be7f12602ae3`。
+## 商店版（STORE=1）
 
-安装包（应用中心上架，包名 `com.cyberzero.xuanlan`）：`com.cyberzero.xuanlan_0.10.75_amd64.fpk`（2,235,602 字节）。
-SHA-256：`28064f368d43f49cbf00fe5e917840ba1fa1c4fad109e3e66e3c44f8a7b35366`。
+- `config/privilege` 改为 `run-as: package`，包用户 `xuanlan` / `com-cyberzero-xuanlan`；
+- 不再创建 root 的 systemd 单元，由应用中心托管启停；
+- 启动时通过飞牛开放接口 `trim.file.getSharedAccessibleFolders`
+  （`config/resource` 声明 `trim.file.sharedAccess`）查询管理员授权目录；
+- 只读取、只索引授权目录，索引改为目录遍历；
+- 关闭 raw ext4 设备扫描、fanotify 实时增量、USB 外接存储、远程挂载等 root 功能；
+- 授权前不索引任何文件，前端显示「尚未授权索引目录」提示；
+- 检索结果仍按当前飞牛账号与目录 ACL 过滤；
+- 网关 socket 以 `SO_PEERCRED` 只允许 root / `www-data`（nginx worker）连接，其余本地用户拒绝。
 
-## 交互
+## 授权步骤
 
-- 点击控制条画质按钮，弹出档位菜单：**自动 / 1080p / 720p / 480p / 360p**；
-- 当前档位带勾选；自动档在已解析时显示「自动（当前 1080p）」；
-- 菜单锚定在按钮正上方，靠近播放器边缘时自动向内收，不会被裁掉；
-- 点击菜单外部或按 Esc 关闭；菜单打开时控制条不会自动收起，触屏也能安心选择；
-- 选中后立即从当前播放位置切档，与旧行为一致。
-
-## 签名
-
-- 使用飞牛开发者证书签名（`CN=fnOS Development: dev_61e67b1c42`，由 `fnOS App Center CA` 签发）；
-- 包内含 `META-INF/signature.json`、`META-INF/checksums.json`、`META-INF/developer.crt`；
-- 可直接在应用中心「上传新版本」提交审核，不再提示「安装文件缺少可信签名信息」。
-
-## 包名与身份
-
-- 开发者中心登记的应用包名是 **`com.cyberzero.xuanlan`**，上传的包必须使用同名 `appname`；
-- 商店包网关前缀为 `/app/com.cyberzero.xuanlan`，systemd 单元、数据目录、代理用户都跟随包名；
-- 商店包默认端口 **8972**（本机调试版 `xuanlan` 用 8971，两者可并存，互不覆盖）；
-- 本机继续用 `xuanlan` 包名开发；商店用户安装的是 `com.cyberzero.xuanlan` 这个身份。
-
-## 兼容
-
-- 手动选择仍保存在浏览器本地，下次播放沿用；
-- 「原画直出」时点击按钮仍提示需要转码播放，不会弹出无效菜单；
-- 自动卡顿降档逻辑不变，降档后菜单勾选会跟随当前档位。
-
-## 验证
-
-- `tests/ui_behavior_test.py` 通过；
-- 浏览器实测：打开 4K 转码视频 → 点击画质按钮菜单弹出 → 选 720p → 标签变为 `720p HLS`、请求 `q=720`；
-- 点击菜单外部与 Esc 均可关闭；菜单打开期间控制条保持可见。
+安装并启动后，管理员进入「应用中心 → 玄览 → 设置 → 授权目录」，添加要索引的目录，
+然后重启玄览。应用以包用户读取授权目录并建立索引；未授权目录不会被读取或展示。
 
 ## 安装包
 
-本地调试（`xuanlan`）：
+商店版（包名 `com.cyberzero.xuanlan`，端口 8972）：
 
-`xuanlan_0.10.75_amd64.fpk`（2,235,539 字节）
-SHA-256：`c1d45896d9a05ce7e0ff04d54c5f8af02fc73defe19beeebdfc6be7f12602ae3`
+`com.cyberzero.xuanlan_0.11.0_amd64.fpk`（2,242,411 字节）
+SHA-256：`180145ead93d2dac253a63b41f2127af5530b8da24603b3bcf3081e89fba942f`
 
-应用中心上架（`com.cyberzero.xuanlan`）：
+商店版（包名 `xuanlan`，端口 8971）：
 
-`com.cyberzero.xuanlan_0.10.75_amd64.fpk`（2,235,602 字节）
-SHA-256：`28064f368d43f49cbf00fe5e917840ba1fa1c4fad109e3e66e3c44f8a7b35366`
+`xuanlan_0.11.0_amd64.fpk`（2,242,418 字节）
+SHA-256：`1b3d49b9ab4031395b677cff6e63529cd6850a74b75f0eb082220845c0768e09`
+
+上传时使用裸包名文件：`com.cyberzero.xuanlan.fpk` / `xuanlan.fpk`（内容与上面一致）。
+
+## 本地 root 版
+
+`STORE=0` 构建仍保留原全盘/root 能力（raw ext4、fanotify、USB、远程挂载），用于本机与手动分发，
+不上架应用中心：
+
+```
+APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.0 bash scripts/build-fpk.sh
+```
+
+## 验证
+
+- 应用中心安装 `com.cyberzero.xuanlan` 0.11.0：进程用户 `com-cyberzero-xuanlan`，无 root systemd 单元；
+- 网关接口以 www-data 连接 socket 返回 200，普通本地 uid 连接被重置；
+- `/api/status` 返回 `authMode:true`、`needAuth:true`、`volumes:[]`；
+- 日志确认 `共享授权目录 0 个`（接口调用成功），等待管理员授权后重启索引；
+- `tests/ui_behavior_test.py` 通过。

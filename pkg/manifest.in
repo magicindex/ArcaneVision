@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.10.75：播放器取消缓冲秒数，进度条分层并提亮；HLS 改为 1 秒切片 + 分块并行转码，起播更快；画质按钮改为弹出菜单直选；自动画质默认电脑 1080p、手机 480p。"""
+changelog                    = """0.11.0：本地 root 版保持全盘索引；商店版改为包用户运行，由管理员授权索引目录（见商店包说明）。"""
 checksum                     = @CHECKSUM@

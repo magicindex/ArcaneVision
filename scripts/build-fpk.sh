@@ -3,9 +3,10 @@
 # 本地调试默认 APPNAME=xuanlan；上架商店用 APPNAME=com.cyberzero.xuanlan（与开发者中心包名一致）。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-0.10.75}"
+VERSION="${VERSION:-0.11.0}"
 PORT="${PORT:-8971}"
 APPNAME="${APPNAME:-xuanlan}"
+STORE="${STORE:-0}"   # 1=应用中心商店包（包用户 + 授权目录）；0=本地 root 全盘版
 # fnOS 包用户：点号换成连字符，避免 useradd 不接受点号
 PKG_USER="${PKG_USER:-$(printf '%s' "$APPNAME" | tr '.' '-')}"
 STAGE="$ROOT/build/fpk"
@@ -33,16 +34,44 @@ mkdir -p "$PAYLOAD/bin" "$PAYLOAD/ui/images" "$PAYLOAD/ui/vendor" "$PAYLOAD/ui/a
          "$FPKROOT/cmd" "$FPKROOT/config" "$DIST"
 
 render_manifest() {
+    local src="$ROOT/pkg/manifest.in"
+    [ "$STORE" = "1" ] && src="$ROOT/pkg/manifest.store.in"
     sed -e "s/@VERSION@/$VERSION/g" -e "s/@PORT@/$PORT/g" \
         -e "s/^appname[[:space:]]*=.*/appname                      = ${APPNAME}/" \
         -e "s/^desktop_applaunchname[[:space:]]*=.*/desktop_applaunchname        = ${APPNAME}.main/" \
-        "$ROOT/pkg/manifest.in"
+        "$src"
 }
 
 render_privilege() {
-    sed -e "s/\"username\": \"xuanlan\"/\"username\": \"${PKG_USER}\"/" \
-        -e "s/\"groupname\": \"xuanlan\"/\"groupname\": \"${PKG_USER}\"/" \
-        "$ROOT/pkg/config/privilege"
+    if [ "$STORE" = "1" ]; then
+        cat <<EOF
+{
+    "defaults": {
+        "run-as": "package"
+    },
+    "username": "${PKG_USER}",
+    "groupname": "${PKG_USER}",
+    "join-groups": ["video", "render"]
+}
+EOF
+    else
+        sed -e "s/\"username\": \"xuanlan\"/\"username\": \"${PKG_USER}\"/" \
+            -e "s/\"groupname\": \"xuanlan\"/\"groupname\": \"${PKG_USER}\"/" \
+            "$ROOT/pkg/config/privilege"
+    fi
+}
+
+render_resource() {
+    if [ "$STORE" = "1" ]; then
+        cat <<'EOF'
+{
+    "api-scope": ["trim.file.sharedAccess"],
+    "data-share": { "shares": [] }
+}
+EOF
+    else
+        cat "$ROOT/pkg/config/resource"
+    fi
 }
 
 # ---- payload（解到安装目录） ----
@@ -75,7 +104,7 @@ install -m 0644 "$ROOT/THIRD_PARTY.md" "$PAYLOAD/ui/THIRD_PARTY.md"
 install -m 0644 "$ROOT/NOTICE.md" "$PAYLOAD/ui/NOTICE.md"
 render_privilege > "$PAYLOAD/config/privilege"
 chmod 0644 "$PAYLOAD/config/privilege"
-install -m 0644 "$ROOT/pkg/config/resource" "$PAYLOAD/config/resource"
+render_resource > "$PAYLOAD/config/resource"
 install -m 0755 "$ROOT/pkg/start.sh" "$PAYLOAD/start.sh"
 
 OUT="$DIST/${APPNAME}_${VERSION}_amd64.fpk"
@@ -89,6 +118,11 @@ if [ -n "$FNPACK_BIN" ]; then
     rm -rf "$FNPROJ"
     mkdir -p "$FNPROJ/app"
     cp -r "$ROOT/pkg/cmd" "$ROOT/pkg/config" "$ROOT/pkg/wizard" "$FNPROJ/"
+    render_resource > "$FNPROJ/config/resource"
+    if [ "$STORE" = "1" ] && [ -f "$ROOT/pkg/wizard/install.store" ]; then
+        cp "$ROOT/pkg/wizard/install.store" "$FNPROJ/wizard/install"
+        rm -f "$FNPROJ/wizard/install.store"
+    fi
     render_privilege > "$FNPROJ/config/privilege"
     # 安装向导里的默认端口跟随本次打包的 PORT（商店包用 8972，避免和本机调试版 8971 冲突）
     if [ -f "$FNPROJ/wizard/install" ]; then
@@ -133,7 +167,7 @@ else
     install -m 0644 "$ROOT/pkg/ICON_256.PNG" "$FPKROOT/ICON_256.PNG"
     render_privilege > "$FPKROOT/config/privilege"
     chmod 0644 "$FPKROOT/config/privilege"
-    install -m 0644 "$ROOT/pkg/config/resource" "$FPKROOT/config/resource"
+    render_resource > "$FPKROOT/config/resource"
     for f in main port_config install_init install_callback upgrade_init upgrade_callback \
              uninstall_init uninstall_callback config_init config_callback; do
         install -m 0755 "$ROOT/pkg/cmd/$f" "$FPKROOT/cmd/$f"

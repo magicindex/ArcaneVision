@@ -1,0 +1,19 @@
+appname                      = xuanlan
+version                      = @VERSION@
+display_name                 = 玄览
+desc                         = """飞牛本地文件索引与检索。
+
+应用以独立包用户运行。管理员在应用中心为玄览授权要索引的目录后，应用读取授权目录建立索引；支持多目录统一搜索、类型筛选，以及图片/PDF/EPUB/Markdown/视频预览。结果按飞牛账号与目录权限过滤；不连接云端，不上传数据。"""
+source                       = thirdparty
+platform                     = x86
+maintainer                   = cyberzero
+distributor                  = cyberzero
+os_min_version               = 1.0.0
+ctl_stop                     = true
+desktop_uidir                = ui
+desktop_applaunchname        = xuanlan.main
+service_port                 = @PORT@
+checkport                    = false
+disable_authorization_path   = false
+changelog                    = """0.11.0：改为包用户运行，管理员在应用中心授权索引目录后按授权目录建索引；不再使用 root，关闭 raw ext4/fanotify/USB/远程挂载；搜索、预览、播放器功能保留。"""
+checksum                     = @CHECKSUM@
