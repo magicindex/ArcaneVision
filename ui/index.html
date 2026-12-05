@@ -4483,6 +4483,25 @@
         });
         const rh = setmask.querySelector('#rebuildCard h3');
         if (rh) rh.textContent = '自动重建索引';
+        // 授权目录卡片：显示管理员在应用中心授予的目录与索引状态
+        let ac = setmask.querySelector('#authCard');
+        if (!ac) {
+          ac = document.createElement('section');
+          ac.className = 'scard';
+          ac.id = 'authCard';
+          const first = setmask.querySelector('.scard');
+          if (first && first.parentNode) first.parentNode.insertBefore(ac, first);
+          else setmask.appendChild(ac);
+        }
+        const vols = state.volumes || [];
+        const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+        ac.innerHTML = '<h3>授权目录</h3>' +
+          '<div class="hint">由管理员在「应用中心 → 玄览 → 设置 → 可访问文件」中授权；修改后重启玄览生效。</div>' +
+          '<div class="scanlist">' +
+          (vols.length ? vols.map(v => '<div class="hint">' + esc(v.root) + ' · ' +
+            (v.ok ? (v.records || 0).toLocaleString() + ' 条' : '不可用') + '</div>').join('')
+            : '<div class="hint">尚未检测到授权目录。</div>') +
+          '</div>';
       }
       const sm = setmask.querySelector('#scanMode');
       if (sm) sm.value = settings.scanMode || 'shared';
