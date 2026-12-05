@@ -4485,10 +4485,10 @@
           const sec = el.closest('section.scard') || el;
           sec.style.display = 'none';
         });
-        // 这些元素在「本地检索」卡内部，只能隐藏自身，不能隐藏整张卡
+        // 商店版不展示本地卷列表/本地卷开关，只保留飞牛授权目录
         ['#localRow', '#localRangeBlock'].forEach(sel => {
           const el = setmask.querySelector(sel);
-          if (el) el.style.display = 'none';
+          if (el) el.remove();
         });
         const rh = setmask.querySelector('#rebuildCard h3');
         if (rh) rh.textContent = '自动重建索引';
