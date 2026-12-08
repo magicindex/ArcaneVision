@@ -22,5 +22,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.30：定时扫描明确使用飞牛授权目录（「可访问文件」），不维护自定义目录；扫描统计显示授权目录数与条数。"""
+changelog                    = """0.11.31：飞牛授权目录统计后增加上一次扫描时间、耗时与扫描结果；设置页打开时每 2 秒自动刷新。"""
 checksum                     = @CHECKSUM@

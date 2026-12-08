@@ -4337,17 +4337,45 @@
     const fmt = n => (n || 0).toLocaleString();
     const sec = ms => ((ms || 0) / 1000).toFixed(1) + 's';
     const authStore = !!(state && state.authMode);
-    const names = authStore
-      ? [['local', '飞牛授权目录']]
-      : [['local', '本地'], ['team', '团队'], ['usb', '外接'], ['remote', '远程']];
+    if (authStore) {
+      /* 商店版：扫描范围就是飞牛授权目录；在目录数/条数后追加
+         上一次扫描时间、扫描时长与扫描结果。 */
+      const x = st.local || {};
+      const vols = x.volumes || 0;
+      const busy = !!(x.building || (scanStatus && scanStatus.building));
+      const at = x.at || 0;
+      const prog = (scanStatus && scanStatus.progress) || {};
+      /* 运行中取本次已用时间；空闲时优先取整次构建耗时，重启后回退到快照记录的耗时 */
+      const durMs = (prog.elapsed_ms || 0) || (x.ms || 0);
+      const err = (scanStatus && (scanStatus.error || '')) || '';
+      const degraded = !!(scanStatus && scanStatus.state === 'degraded');
+      const pad = n => String(n).padStart(2, '0');
+      const when = at ? (() => {
+        const t = new Date(at * 1000);
+        return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) +
+               ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes());
+      })() : '';
+      let tail;
+      if (!vols) tail = '等待管理员在飞牛「可访问文件」授权';
+      else if (busy) tail = '扫描中 · 已用 ' + sec(durMs);
+      else if (!at) tail = '尚未扫描';
+      else tail = '上次扫描 ' + when + ' · 耗时 ' + sec(durMs) +
+                  ' · 结果 ' + (degraded ? '部分失败' : '成功');
+      el.style.gridTemplateColumns = 'minmax(0,1fr)';
+      const titleAttr = (err && !busy)
+        ? ' title="' + String(err).replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"'
+        : '';
+      const counts = vols ? (vols + ' 个 · ' + fmt(x.records) + ' 条') : '0 个';
+      el.innerHTML = '<div class="sa' + (busy ? ' run' : '') + '"' + titleAttr +
+        ' style="white-space:normal;line-height:1.7"><b>飞牛授权目录</b> ' +
+        counts + ' · ' + tail + '</div>';
+      return;
+    }
+    const names = [['local', '本地'], ['team', '团队'], ['usb', '外接'], ['remote', '远程']];
     el.innerHTML = names.map(([k, label]) => {
       const x = st[k] || {};
       const run = x.building ? ' run' : '';
-      /* 商店版扫描范围就是飞牛授权目录本身，显示目录数与条数，不展示“未启用” */
-      const txt = authStore
-        ? (x.volumes ? (x.volumes + ' 个 · ' + fmt(x.records) + ' 条 · ' + sec(x.ms))
-                     : '等待管理员在飞牛「可访问文件」授权')
-        : (x.volumes ? (fmt(x.records) + ' 条 · ' + sec(x.ms)) : '未启用');
+      const txt = x.volumes ? (fmt(x.records) + ' 条 · ' + sec(x.ms)) : '未启用';
       return '<div class="sa' + run + '"><b>' + label + '</b> ' + txt + '</div>';
     }).join('');
   }
@@ -5323,6 +5351,8 @@
     }).then(d=>{
       if (rd) rd.classList.add('on');
       state = d;
+      /* 设置页打开时跟随 2 秒轮询刷新扫描统计（时间/耗时/结果） */
+      if (setmask.classList.contains('on')) { scanStatus = d; renderScanStats(); }
       const recs = d.records || 0;
       const u = d.usb || {};
       const an = document.getElementById('authNotice');
