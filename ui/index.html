@@ -4336,7 +4336,9 @@
     if (!st) { el.innerHTML = ''; return; }
     const fmt = n => (n || 0).toLocaleString();
     const sec = ms => ((ms || 0) / 1000).toFixed(1) + 's';
-    const names = [['local', '本地'], ['team', '团队'], ['usb', '外接'], ['remote', '远程']];
+    const names = (state && state.authMode)
+      ? [['local', '授权目录']]
+      : [['local', '本地'], ['team', '团队'], ['usb', '外接'], ['remote', '远程']];
     el.innerHTML = names.map(([k, label]) => {
       const x = st[k] || {};
       const run = x.building ? ' run' : '';
@@ -4478,20 +4480,37 @@
       const isAdmin = !!(settings.scopeAvailable && settings.scopeAvailable.admin);
       if (card) card.style.display = isAdmin ? '' : 'none';
       if (state && state.authMode) {
-        // 商店版：包用户 + 授权目录，隐藏 root 专属/不适用的设置
-        ['#scanCard', '#remoteCard', '#teamRow', '#usbRow', '#rebuildCard', '#rangeCard'].forEach(sel => {
+        // 商店版：包用户 + 授权目录，隐藏 root 专属/不适用的设置；
+        // #rebuildCard（定时扫描）保留：商店版没有 fanotify，靠它按计划重建授权目录索引。
+        ['#scanCard', '#remoteCard', '#teamRow', '#usbRow', '#rangeCard'].forEach(sel => {
           const el = setmask.querySelector(sel);
           if (!el) return;
           const sec = el.closest('section.scard') || el;
           sec.style.display = 'none';
         });
-        // 商店版不展示本地卷列表/本地卷开关，只保留飞牛授权目录
+        // 商店版不展示本地卷列表/本地卷开关，只保留飞牛授权目录。
+        // 注意：这里只隐藏、不移除节点——保存设置仍会读取这些控件的值。
         ['#localRow', '#localRangeBlock'].forEach(sel => {
           const el = setmask.querySelector(sel);
-          if (el) el.remove();
+          if (el) el.style.display = 'none';
         });
         const rh = setmask.querySelector('#rebuildCard h3');
-        if (rh) rh.textContent = '自动重建索引';
+        if (rh) rh.textContent = '定时扫描';
+        {
+          // 商店版定时扫描只重建管理员授权目录，说明与原版「自动全盘扫描」的对应关系
+          const rc = setmask.querySelector('#rebuildCard');
+          if (rc && rh) {
+            let sh = rc.querySelector('#storeScanHint');
+            if (!sh) {
+              sh = document.createElement('div');
+              sh.id = 'storeScanHint';
+              sh.className = 'hint';
+              rh.insertAdjacentElement('afterend', sh);
+            }
+            sh.textContent = '按计划自动重建飞牛授权目录索引（对应原版「自动全盘扫描」）；' +
+              '只扫描管理员已授权目录，不读取授权范围外文件。';
+          }
+        }
         // 合并：授权目录并入「本地检索」卡片；检索范围/权限以飞牛授权为主
         const vols = state.volumes || [];
         const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -4590,6 +4609,62 @@
       hint.innerHTML = '<span class="bad">未检测到文档服务</span>。' +
         '如需文档预览，请到「应用中心 → 文档」安装，安装后刷新本页即可自动识别。';
     }
+    {
+      const rb = settings.rebuild || { mode: 'off', hour: 3, minute: 0, hours: 6,
+        nightEnabled: false, nightStart: '00:00', nightEnd: '08:00', nightHours: 0 };
+      const sel = setmask.querySelector('#rbMode');
+      const time = setmask.querySelector('#rbTime');
+      const hrs = setmask.querySelector('#rbHours');
+      const ncb = setmask.querySelector('#nightEnabled');
+      const nstart = setmask.querySelector('#nightStart');
+      const nend = setmask.querySelector('#nightEnd');
+      const nhours = setmask.querySelector('#nightHours');
+      sel.value = rb.mode || 'off';
+      time.value = String(rb.hour ?? 3).padStart(2, '0') + ':' + String(rb.minute ?? 0).padStart(2, '0');
+      hrs.value = rb.hours || 6;
+      ncb.checked = rb.nightEnabled === true;
+      nstart.value = rb.nightStart || '00:00';
+      nend.value = rb.nightEnd || '08:00';
+      nhours.value = rb.nightHours ?? 0;
+      const sync = () => {
+        const m = sel.value;
+        setmask.querySelector('#rbDaily').style.display = m === 'daily' ? '' : 'none';
+        setmask.querySelector('#rbEvery').style.display = (m === 'interval' || m === 'idle') ? '' : 'none';
+        /* 夜间模式是全局配置：除关闭外所有自动扫描模式都生效。 */
+        setmask.querySelector('#nightRow').style.display = '';
+        ncb.disabled = false;
+        setmask.querySelector('#nightFields').style.display = (m !== 'off' && ncb.checked) ? '' : 'none';
+        const lab = setmask.querySelector('#rbEveryLabel');
+        if (lab) lab.textContent = m === 'idle' ? '最小间隔' : '每';
+        const ih = setmask.querySelector('#rbIdleHint');
+        if (ih) ih.style.display = m === 'idle' ? '' : 'none';
+      };
+      ncb.onchange = () => {
+        /* 关闭模式没有自动扫描；勾选夜间时默认进入自定义周期。 */
+        if (ncb.checked && sel.value === 'off') sel.value = 'interval';
+        sync();
+      };
+      sync();
+      sel.onchange = sync;
+      const hint = setmask.querySelector('#rbHint');
+      if (rb.building) hint.textContent = '正在扫描…';
+      else if (rb.last) {
+        const mins = Math.max(0, Math.round((Date.now() / 1000 - rb.last) / 60));
+        hint.textContent = '上次扫描：' + (mins < 1 ? '刚刚' : mins < 60 ? mins + ' 分钟前' : Math.round(mins / 60) + ' 小时前');
+      } else hint.textContent = '尚未扫描';
+      const storeMode = !!(state && state.authMode);
+      hint.innerHTML += ' · <a href="#" id="rbNow" style="color:#59d3c8">' +
+        (storeMode ? '立即重建授权目录索引' : '立即全盘扫描') + '</a>';
+      if (rb.mode === 'idle') hint.innerHTML += ' · 等待系统空闲';
+      setmask.querySelector('#rbNow').onclick = (ev) => {
+        ev.preventDefault();
+        if (!confirm(storeMode ? '立即重建全部授权目录索引？扫描期间搜索仍可用，但结果可能滞后。'
+                               : '立即对全部卷重新扫描？扫描期间搜索仍可用，但结果可能滞后。')) return;
+        fetch(API + 'rebuild', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+          .then(r => r.json()).then(() => { hint.textContent = '已开始扫描…'; }).catch(() => {});
+      };
+    }
+
     const localVols = () => {
       const ps = (settings.scopeAvailable && settings.scopeAvailable.paths) || [];
       const vs = ps.map(p => String(p.path || p)).filter(p => /^\/vol[1-9][0-9]*$/.test(p));
@@ -4598,6 +4673,14 @@
     const list = setmask.querySelector('#aclList');
     const who = setmask.querySelector('#aclWho');
     const rh = setmask.querySelector('#localRangeHint');
+    if (state && state.authMode) {
+      /* 商店版：检索范围与权限完全由飞牛授权目录决定，不渲染本地 ACL 范围树。
+         保留这些节点（只隐藏），保存设置时仍能读到默认值。 */
+      if (rh) rh.textContent = '目录权限以飞牛授权为准。';
+      const rb = setmask.querySelector('#localRangeBlock');
+      if (rb) rb.style.display = 'none';
+      return;
+    }
     if (rh) rh.textContent = '本地 ACL/范围只管理 ' + localVols() + '；远程挂载与远程凭据在下方「远程挂载」卡片独立管理。';
     list.innerHTML = '<div>读取中…</div>';
     const allAvail = (settings.scopeAvailable && settings.scopeAvailable.paths) || [];
@@ -4888,58 +4971,6 @@
         reloadSettings();
       };
     }
-    {
-      const rb = settings.rebuild || { mode: 'off', hour: 3, minute: 0, hours: 6,
-        nightEnabled: false, nightStart: '00:00', nightEnd: '08:00', nightHours: 0 };
-      const sel = setmask.querySelector('#rbMode');
-      const time = setmask.querySelector('#rbTime');
-      const hrs = setmask.querySelector('#rbHours');
-      const ncb = setmask.querySelector('#nightEnabled');
-      const nstart = setmask.querySelector('#nightStart');
-      const nend = setmask.querySelector('#nightEnd');
-      const nhours = setmask.querySelector('#nightHours');
-      sel.value = rb.mode || 'off';
-      time.value = String(rb.hour ?? 3).padStart(2, '0') + ':' + String(rb.minute ?? 0).padStart(2, '0');
-      hrs.value = rb.hours || 6;
-      ncb.checked = rb.nightEnabled === true;
-      nstart.value = rb.nightStart || '00:00';
-      nend.value = rb.nightEnd || '08:00';
-      nhours.value = rb.nightHours ?? 0;
-      const sync = () => {
-        const m = sel.value;
-        setmask.querySelector('#rbDaily').style.display = m === 'daily' ? '' : 'none';
-        setmask.querySelector('#rbEvery').style.display = (m === 'interval' || m === 'idle') ? '' : 'none';
-        /* 夜间模式是全局配置：除关闭外所有自动扫描模式都生效。 */
-        setmask.querySelector('#nightRow').style.display = '';
-        ncb.disabled = false;
-        setmask.querySelector('#nightFields').style.display = (m !== 'off' && ncb.checked) ? '' : 'none';
-        const lab = setmask.querySelector('#rbEveryLabel');
-        if (lab) lab.textContent = m === 'idle' ? '最小间隔' : '每';
-        const ih = setmask.querySelector('#rbIdleHint');
-        if (ih) ih.style.display = m === 'idle' ? '' : 'none';
-      };
-      ncb.onchange = () => {
-        /* 关闭模式没有自动扫描；勾选夜间时默认进入自定义周期。 */
-        if (ncb.checked && sel.value === 'off') sel.value = 'interval';
-        sync();
-      };
-      sync();
-      sel.onchange = sync;
-      const hint = setmask.querySelector('#rbHint');
-      if (rb.building) hint.textContent = '正在扫描…';
-      else if (rb.last) {
-        const mins = Math.max(0, Math.round((Date.now() / 1000 - rb.last) / 60));
-        hint.textContent = '上次扫描：' + (mins < 1 ? '刚刚' : mins < 60 ? mins + ' 分钟前' : Math.round(mins / 60) + ' 小时前');
-      } else hint.textContent = '尚未扫描';
-      hint.innerHTML += ' · <a href="#" id="rbNow" style="color:#59d3c8">立即全盘扫描</a>';
-      if (rb.mode === 'idle') hint.innerHTML += ' · 等待系统空闲';
-      setmask.querySelector('#rbNow').onclick = (ev) => {
-        ev.preventDefault();
-        if (!confirm('立即对全部卷重新扫描？扫描期间搜索仍可用，但结果可能滞后。')) return;
-        fetch(API + 'rebuild', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
-          .then(r => r.json()).then(() => { hint.textContent = '已开始扫描…'; }).catch(() => {});
-      };
-    }
   }
 
   function openSettings(){
@@ -4971,7 +5002,8 @@
     setmask.querySelectorAll('#assoc select').forEach(sel => { ow[sel.dataset.k] = sel.value; });
     const scope = Array.from(checked).concat(Array.from(excluded).map(p => '!' + p));
     if (scope.length > 512) { alert('检索范围最多 512 项（含排除项），当前 ' + scope.length + ' 项，请减少勾选。'); return; }
-    if (!checked.size && !confirm('没有勾选任何目录，保存后将检索不到结果（只能浏览）。仍要保存吗？')) return;
+    const authStore = !!(state && state.authMode);
+    if (!authStore && !checked.size && !confirm('没有勾选任何目录，保存后将检索不到结果（只能浏览）。仍要保存吗？')) return;
     const rbMode = setmask.querySelector('#rbMode').value;
     const tm = (setmask.querySelector('#rbTime').value || '03:00').split(':');
     const rebuild = {

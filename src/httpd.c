@@ -8079,8 +8079,10 @@ int httpd_serve(const xl_svc_opts *o) {
     }
     if (!g_auth_mode && live_start(o->roots, 1) == 0)
         fprintf(stderr, "xuanlan serve: fanotify 实时增量已启用\n");
+    else if (g_auth_mode)
+        fprintf(stderr, "xuanlan serve: 商店模式不启用 fanotify/USB/远程挂载，按「定时扫描」重建授权目录索引\n");
     else
-        fprintf(stderr, "xuanlan serve: 商店模式不启用 fanotify/USB/远程挂载，仅周期对账\n");
+        fprintf(stderr, "xuanlan serve: fanotify 未启用，按「定时扫描」对账\n");
 
     int need_build = 0;
     for (int i = 0; i < g_nvols_local; i++) {
@@ -8150,11 +8152,18 @@ int httpd_serve(const xl_svc_opts *o) {
                 struct tm tm;
                 localtime_r(&tnow, &tm);
                 g_last_run_yday = tm.tm_yday + tm.tm_year * 1000;
-                fprintf(stderr, "xuanlan serve: %s全盘扫描开始（本地/团队/外接/远程）\n",
-                        g_rcfg.mode == 3 ? "闲置" : "定时");
-                g_pending_team_rebuild = 1;
-                g_pending_usb_rebuild = 1;
-                g_pending_remote_rebuild = 1;
+                if (g_auth_mode)
+                    fprintf(stderr, "xuanlan serve: %s扫描授权目录索引开始\n",
+                            g_rcfg.mode == 3 ? "闲置" : "定时");
+                else
+                    fprintf(stderr, "xuanlan serve: %s全盘扫描开始（本地/团队/外接/远程）\n",
+                            g_rcfg.mode == 3 ? "闲置" : "定时");
+                if (!g_auth_mode) {
+                    /* 商店版只有授权目录，没有团队/外接/远程索引可重建 */
+                    g_pending_team_rebuild = 1;
+                    g_pending_usb_rebuild = 1;
+                    g_pending_remote_rebuild = 1;
+                }
                 start_build();
             } else if (live_overflowed()) {
                 fprintf(stderr, "xuanlan serve: 增量溢出，触发整卷重建\n");
