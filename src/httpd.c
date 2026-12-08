@@ -5991,6 +5991,11 @@ static void handle_status(sbuf *out) {
     sb_puts(out, g_auth_mode ? "true" : "false");
     sb_puts(out, ",\"needAuth\":");
     sb_puts(out, (g_auth_mode && g_auth_required) ? "true" : "false");
+    /* 上次整次重建完成时刻（epoch 秒）：前端据此判断手动刷新是否已完成 */
+    sb_printf(out, ",\"last_rebuild\":%llu",
+              (unsigned long long)(g_last_rebuild
+                  ? (uint64_t)time(NULL) - (now_ms() - g_last_rebuild) / 1000
+                  : 0));
     sb_puts(out, ",\"volumes\":[");
     pthread_rwlock_rdlock(&g_rw);
     struct { uint64_t records, ms, at; int vols, building; } ss[4] = {{0}};

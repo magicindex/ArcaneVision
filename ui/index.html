@@ -1091,7 +1091,7 @@
   <div class="progress hide" id="prog"><i></i></div>
 
   <ul id="list"></ul>
-  <div class="loadmore" id="loadMoreWrap" style="display:none"><span id="loadStatus"></span><button id="loadMore" type="button">加载更多</button></div>
+  <div class="loadmore" id="loadMoreWrap" style="display:none"><span id="loadStatus"></span></div>
   <div class="empty" id="empty">
     <div class="big">◍</div>
     输入任意字符开始检索<br>
@@ -5261,21 +5261,19 @@
 
   function updateMore(){
     const wrap = document.getElementById('loadMoreWrap');
-    const btn = document.getElementById('loadMore');
     const st = document.getElementById('loadStatus');
-    if (!wrap || !btn) return;
+    if (!wrap) return;
     const has = items.length > 0 && items.length < searchTotal;
     wrap.style.display = has ? '' : 'none';
-    if (!has) return;
+    if (!has || !st) return;
     const shown = items.length.toLocaleString();
     const total = (searchTotal || 0).toLocaleString();
     if (searchLoading) {
-      if (st) { st.textContent = '正在加载更多… ' + shown + ' / ' + total; st.className = 'loading'; }
-      btn.style.display = 'none';
+      st.textContent = '正在加载更多… ' + shown + ' / ' + total; st.className = 'loading';
     } else {
-      if (st) { st.textContent = '已显示 ' + shown + ' / ' + total; st.className = ''; }
-      btn.style.display = '';
-      btn.textContent = '继续加载';
+      /* 不再提供“继续加载”按钮：滚到底部自动加载剩余结果 */
+      st.textContent = '已显示 ' + shown + ' / ' + total + ' · 向下滚动自动加载';
+      st.className = '';
     }
   }
 
@@ -5283,7 +5281,8 @@
     const term = q.value.trim();
     if (!term || my !== seq || searchLoading) return;
     if (items.length >= searchTotal) { updateMore(); return; }
-    /* 一次搜索最多自动加载 5000 条，避免超大结果集把浏览器拖死；剩余可点继续加载。 */
+    /* 首屏连续自动加载最多 5000 条，避免超大结果集把浏览器拖死；
+       之后由滚动到底部触发（manual=true），按需继续加载。 */
     if (!manual && items.length >= 5000) { updateMore(); return; }
     searchLoading = true;
     let loadFailed = false;
@@ -5338,9 +5337,20 @@
     }, 90);
   }
 
-  document.getElementById('loadMore').onclick = () => {
+  /* 滚动到底部附近自动加载剩余搜索结果（替代原「继续加载」按钮） */
+  let lastScrollLoad = 0;
+  function maybeLoadOnScroll(){
+    if (!items.length || items.length >= searchTotal) return;
+    if (searchLoading) return;
+    const doc = document.documentElement;
+    const remain = doc.scrollHeight - (window.scrollY || doc.scrollTop) - window.innerHeight;
+    if (remain > 400) return;
+    const now = Date.now();
+    if (now - lastScrollLoad < 300) return;
+    lastScrollLoad = now;
     autoLoadMore(seq, true);
-  };
+  }
+  window.addEventListener('scroll', maybeLoadOnScroll, {passive:true});
 
   let lastUsbEnabled = false;
   function status(){
@@ -5436,6 +5446,13 @@
     refreshBtn.classList.add('spinning');
     refreshBtn.disabled = true;
     try {
+      /* 先记录当前“上次重建完成时刻”。重建很快时状态轮询可能看不到 building=true，
+         用 last_rebuild 是否推进来判断本次重建已结束，避免按钮一直旋转。 */
+      let baseLast = null;
+      try {
+        const s0 = await fetch(API + 'status', {cache: 'no-store'}).then(x => x.json());
+        baseLast = (s0 && typeof s0.last_rebuild === 'number') ? s0.last_rebuild : null;
+      } catch (e) {}
       const r = await fetch(API + 'rebuild', {
         method: 'POST', headers: {'content-type': 'application/json'}, body: '{"scope":"all"}'
       });
@@ -5454,14 +5471,17 @@
         try {
           const d = await fetch(API + 'status', {cache: 'no-store'}).then(x => x.json());
           if (d.building) seenBuild = true;
-          if ((seenBuild && !d.building) || Date.now() - started > 120000) {
-            finish(seenBuild ? '全盘扫描完成' : '扫描请求已提交');
-          }
+          const elapsed = Date.now() - started;
+          const newScan = !d.building && baseLast !== null &&
+                          typeof d.last_rebuild === 'number' && d.last_rebuild > baseLast;
+          if (!d.building && (seenBuild || newScan)) finish('全盘扫描完成');
+          else if (elapsed > 10000 && !d.building) finish('扫描请求已提交');
+          else if (elapsed > 120000) finish('扫描仍在进行，可在状态栏查看');
         } catch (e) {}
       };
       clearInterval(refreshPoll);
-      refreshPoll = setInterval(tick, 2000);
-      setTimeout(tick, 1200);
+      refreshPoll = setInterval(tick, 1000);
+      setTimeout(tick, 800);
     } catch (e) {
       refreshBusy = false; refreshBtn.classList.remove('spinning'); refreshBtn.disabled = false;
       alert('扫描失败：' + (e && e.message || e));
