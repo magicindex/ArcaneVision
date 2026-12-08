@@ -1066,7 +1066,7 @@
 
   <div class="authnotice" id="authNotice">
     <b>尚未授权索引目录</b>
-    <span>请管理员在「应用中心 → 玄览 → 设置 → 授权目录」中添加要索引的目录，然后重启玄览。授权前搜索不到任何文件。</span>
+    <span>请管理员在「应用中心 → 玄览 → 设置 → 可访问文件」中授权要索引的飞牛目录，然后重启玄览。授权前搜索不到任何文件。</span>
   </div>
 
   <div class="bar">
@@ -4336,13 +4336,18 @@
     if (!st) { el.innerHTML = ''; return; }
     const fmt = n => (n || 0).toLocaleString();
     const sec = ms => ((ms || 0) / 1000).toFixed(1) + 's';
-    const names = (state && state.authMode)
-      ? [['local', '授权目录']]
+    const authStore = !!(state && state.authMode);
+    const names = authStore
+      ? [['local', '飞牛授权目录']]
       : [['local', '本地'], ['team', '团队'], ['usb', '外接'], ['remote', '远程']];
     el.innerHTML = names.map(([k, label]) => {
       const x = st[k] || {};
       const run = x.building ? ' run' : '';
-      const txt = x.volumes ? (fmt(x.records) + ' 条 · ' + sec(x.ms)) : '未启用';
+      /* 商店版扫描范围就是飞牛授权目录本身，显示目录数与条数，不展示“未启用” */
+      const txt = authStore
+        ? (x.volumes ? (x.volumes + ' 个 · ' + fmt(x.records) + ' 条 · ' + sec(x.ms))
+                     : '等待管理员在飞牛「可访问文件」授权')
+        : (x.volumes ? (fmt(x.records) + ' 条 · ' + sec(x.ms)) : '未启用');
       return '<div class="sa' + run + '"><b>' + label + '</b> ' + txt + '</div>';
     }).join('');
   }
@@ -4508,7 +4513,8 @@
               rh.insertAdjacentElement('afterend', sh);
             }
             sh.textContent = '按计划自动重建飞牛授权目录索引（对应原版「自动全盘扫描」）；' +
-              '只扫描管理员已授权目录，不读取授权范围外文件。';
+              '扫描范围就是飞牛「可访问文件」中管理员授权的目录，玄览不维护自定义目录，' +
+              '不读取授权范围外文件。';
           }
         }
         // 合并：授权目录并入「本地检索」卡片；检索范围/权限以飞牛授权为主
@@ -4517,7 +4523,7 @@
         const lc = setmask.querySelector('#localCard');
         if (lc) {
           const h = lc.querySelector('h3');
-          if (h) h.textContent = '本地检索 / 授权目录';
+          if (h) h.textContent = '飞牛授权目录';
           let hint = lc.querySelector('#authLocalHint');
           if (!hint) {
             hint = document.createElement('div');
@@ -4526,12 +4532,13 @@
             const anchor = lc.querySelector('.admrow') || lc.querySelector('.hint');
             lc.insertBefore(hint, anchor);
           }
-          hint.textContent = '目录与读写权限由飞牛「应用中心 → 玄览 → 设置 → 可访问文件」授权；修改后重启玄览生效。';
+          hint.textContent = '目录与读写权限由飞牛「应用中心 → 玄览 → 设置 → 可访问文件」授权，' +
+            '玄览不维护自定义目录；修改授权后重启玄览生效。';
           const ar = setmask.querySelector('#aclRefresh');
           if (ar) { ar.textContent = '刷新列表'; ar.onclick = async () => { try { await fetch(API + 'restart', { method: 'POST' }); } catch (e) {} setTimeout(() => location.reload(), 2500); }; }
           const br = setmask.querySelector('#rebuildLocal');
           if (br) br.textContent = '重建索引';
-          // 商店版：授权目录卡片放在设置最下方（高级搜索之后、页脚之前）
+          // 商店版：飞牛授权目录卡片放在设置最下方（高级搜索之后、页脚之前）
           if (lc.parentNode) lc.parentNode.appendChild(lc);
           let list = lc.querySelector('#authLocalList');
           if (!list) {
@@ -4544,7 +4551,7 @@
             ' · ' + (v.read ? '可读' : '不可读') + (v.write ? '/可写' : '/只读') +
             ' · ' + (v.state === 'building' ? '索引中' : v.ok ? (v.records || 0).toLocaleString() + ' 条' : '不可用') +
             '</div>').join('')
-            : '<div class="hint">尚未检测到授权目录。</div>');
+            : '<div class="hint">尚未检测到飞牛授权目录。</div>');
         }
       }
       const sm = setmask.querySelector('#scanMode');
@@ -4654,11 +4661,11 @@
       } else hint.textContent = '尚未扫描';
       const storeMode = !!(state && state.authMode);
       hint.innerHTML += ' · <a href="#" id="rbNow" style="color:#59d3c8">' +
-        (storeMode ? '立即重建授权目录索引' : '立即全盘扫描') + '</a>';
+        (storeMode ? '立即重建飞牛授权目录索引' : '立即全盘扫描') + '</a>';
       if (rb.mode === 'idle') hint.innerHTML += ' · 等待系统空闲';
       setmask.querySelector('#rbNow').onclick = (ev) => {
         ev.preventDefault();
-        if (!confirm(storeMode ? '立即重建全部授权目录索引？扫描期间搜索仍可用，但结果可能滞后。'
+        if (!confirm(storeMode ? '立即重建全部飞牛授权目录索引？扫描期间搜索仍可用，但结果可能滞后。'
                                : '立即对全部卷重新扫描？扫描期间搜索仍可用，但结果可能滞后。')) return;
         fetch(API + 'rebuild', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
           .then(r => r.json()).then(() => { hint.textContent = '已开始扫描…'; }).catch(() => {});
@@ -5321,7 +5328,7 @@
       const an = document.getElementById('authNotice');
       if (an) an.classList.toggle('on', !!d.needAuth);
       const rf = document.getElementById('refresh');
-      if (rf && d.authMode) rf.title = '立即重建授权目录索引';
+      if (rf && d.authMode) rf.title = '立即重建飞牛授权目录索引';
       if (lastUsbEnabled && !u.enabled && (u.message || '').indexOf('断开') >= 0) say(u.message);
       lastUsbEnabled = !!u.enabled;
       scount.textContent = ' · ' + recs.toLocaleString() + ' 条';
