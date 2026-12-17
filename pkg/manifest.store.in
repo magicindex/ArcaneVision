@@ -22,5 +22,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.34：修复重启后设置回默认、设置页部分项未初始化；简介改为「专为飞牛开发的秒级搜索工具」；清理商店版无效请求与死代码。"""
+changelog                    = """0.11.35：飞牛授权目录每项显示最后一次扫描时间与新增/删除条数（+N −M）。"""
 checksum                     = @CHECKSUM@

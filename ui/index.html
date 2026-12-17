@@ -4508,14 +4508,31 @@
   function renderAuthList(vols){
     const list = setmask.querySelector('#authLocalList');
     if (!list) return;
+    const pad2 = n => String(n).padStart(2, '0');
+    const timeOf = ts => {
+      const t = new Date(ts * 1000);
+      return t.getFullYear() + '-' + pad2(t.getMonth() + 1) + '-' + pad2(t.getDate()) +
+             ' ' + pad2(t.getHours()) + ':' + pad2(t.getMinutes());
+    };
     list.innerHTML = ((vols || []).length ? vols.map(v => {
       const bad = !v.ok || !v.read || v.failed;
       const tail = bad
         ? '不可用' + (v.failed && v.error ? '（' + esc(String(v.error)) + '）' : '')
         : (v.state === 'building' ? '索引中' : (v.records || 0).toLocaleString() + ' 条');
-      return '<div class="hint' + (bad ? ' bad' : '') + '">' + esc(v.root) +
+      /* 每个目录追加最后一次扫描时间与新增/删除条目数 */
+      const scan = v.built_at
+        ? ' · ' + (bad ? '上次成功扫描 ' : '上次扫描 ') + timeOf(v.built_at)
+        : ' · 尚未扫描';
+      const delta = v.built_at && v.delta_valid
+        ? ' · +' + Number(v.added || 0).toLocaleString() + ' −' + Number(v.removed || 0).toLocaleString()
+        : '';
+      const title = (v.built_at && v.delta_valid)
+        ? ' title="新增 ' + Number(v.added || 0).toLocaleString() + ' 条、删除 ' +
+          Number(v.removed || 0).toLocaleString() + ' 条（含目录）"'
+        : '';
+      return '<div class="hint' + (bad ? ' bad' : '') + '"' + title + '>' + esc(v.root) +
         ' · ' + (v.read ? '可读' : '不可读') + (v.write ? '/可写' : '/只读') +
-        ' · ' + tail + '</div>';
+        ' · ' + tail + scan + delta + '</div>';
     }).join('')
       : '<div class="hint">尚未检测到飞牛授权目录。</div>');
   }

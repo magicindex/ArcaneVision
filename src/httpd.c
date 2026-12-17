@@ -157,6 +157,9 @@ typedef struct {
     uint64_t build_ms;
     int      last_failed;         /* 最近一次重建是否失败 */
     char     last_err[160];       /* 最近一次重建失败原因 */
+    uint64_t last_added;          /* 最近一次成功重建：新增条目数 */
+    uint64_t last_removed;        /* 最近一次成功重建：删除条目数 */
+    int      delta_valid;         /* 1 = last_added/last_removed 可用 */
     /* 目录子项索引：parent -> 子记录链表，避免每次列目录扫全量记录 */
     uint32_t *dir_head;
     uint32_t *dir_next;
@@ -1263,6 +1266,62 @@ static void build_low_priority(void) {
 #endif
 }
 
+static uint64_t path_hash64(const char *s) {
+    uint64_t h = 1469598103934665603ull;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        h ^= *p; h *= 1099511628211ull;
+    }
+    return h;
+}
+
+/* 对比新旧快照，统计新增/删除条目数（按完整路径）。记录过多或内存不足时返回 -1。 */
+static int snapshot_delta(const xl_snap *old, const xl_snap *neu,
+                          uint64_t *added, uint64_t *removed) {
+    *added = 0; *removed = 0;
+    if (!neu) return -1;
+    uint64_t nold = old ? old->h.rec_count : 0;
+    if (!nold) { *added = neu->h.rec_count; return 0; }
+    if (nold + neu->h.rec_count > 2000000ull) return -1;
+    size_t cap = 16;
+    while (cap < (size_t)nold * 2 + 1) cap <<= 1;
+    uint64_t *hs = calloc(cap, sizeof *hs);
+    uint32_t *ids = calloc(cap, sizeof *ids);
+    unsigned char *used = calloc(cap, 1);
+    unsigned char *matched = calloc((size_t)nold, 1);
+    if (!hs || !ids || !used || !matched) {
+        free(hs); free(ids); free(used); free(matched);
+        return -1;
+    }
+    char path[8192];
+    for (uint32_t i = 0; i < nold; i++) {
+        snap_path(old, i, path, sizeof path);
+        uint64_t h = path_hash64(path);
+        size_t k = (size_t)(h & (cap - 1));
+        while (used[k]) k = (k + 1) & (cap - 1);
+        used[k] = 1; hs[k] = h; ids[k] = i;
+    }
+    uint64_t add = 0, match = 0;
+    for (uint32_t i = 0; i < neu->h.rec_count; i++) {
+        snap_path(neu, i, path, sizeof path);
+        uint64_t h = path_hash64(path);
+        size_t k = (size_t)(h & (cap - 1));
+        int found = -1;
+        while (used[k]) {
+            if (hs[k] == h) { found = (int)ids[k]; break; }
+            k = (k + 1) & (cap - 1);
+        }
+        if (found >= 0) {
+            if (!matched[found]) { matched[found] = 1; match++; }
+        } else {
+            add++;
+        }
+    }
+    *added = add;
+    *removed = nold - match;
+    free(hs); free(ids); free(used); free(matched);
+    return 0;
+}
+
 /* 记录单个卷最近一次重建失败原因（状态接口与设置页据此标红「不可用」） */
 static void vol_mark_failed(vol_t *v, const char *why) {
     pthread_rwlock_wrlock(&g_rw);
@@ -1346,6 +1405,13 @@ static int build_one(int vi, int verbose) {
         vol_mark_failed(v, "快照打开失败");
         return -1;
     }
+    /* 与上一次成功快照对比，得到本次新增/删除条目数（含目录） */
+    uint64_t d_added = 0, d_removed = 0;
+    int d_valid = 0;
+    pthread_rwlock_rdlock(&g_rw);
+    if (v->ok) d_valid = (snapshot_delta(&v->sn, &ns, &d_added, &d_removed) == 0);
+    else { d_added = ns.h.rec_count; d_removed = 0; d_valid = 1; }
+    pthread_rwlock_unlock(&g_rw);
     pthread_rwlock_wrlock(&g_rw);
     if (v->ok) { dir_index_free(v); snapshot_close(&v->sn); }
     v->sn = ns;
@@ -1355,6 +1421,9 @@ static int build_one(int vi, int verbose) {
     v->build_ms = now_ms() - t0;
     v->last_failed = 0;
     v->last_err[0] = 0;
+    v->last_added = d_added;
+    v->last_removed = d_removed;
+    v->delta_valid = d_valid;
     dir_index_build(v);
     pthread_rwlock_unlock(&g_rw);
     return 0;
@@ -6046,6 +6115,10 @@ static void handle_status(sbuf *out) {
                          : ((g_building && cur_vol == i) ? "true" : "false"),
                   v->usb ? "true" : "false",
                   v->last_failed ? "true" : "false");
+        sb_printf(out, ",\"added\":%llu,\"removed\":%llu,\"delta_valid\":%s",
+                  (unsigned long long)v->last_added,
+                  (unsigned long long)v->last_removed,
+                  v->delta_valid ? "true" : "false");
         sb_puts(out, ",\"error\":\"");
         sb_json(out, v->last_err, strlen(v->last_err));
         sb_puts(out, "\"}");
