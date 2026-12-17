@@ -168,6 +168,15 @@ typedef struct {
 } vol_t;
 
 static void dir_index_free(vol_t *v);
+
+static void vol_delta_from_snap(vol_t *v) {
+    uint64_t r = v->sn.h.reserved2;
+    if (XL_DELTA_HAS(r)) {
+        v->last_added = XL_DELTA_ADDED(r);
+        v->last_removed = XL_DELTA_REMOVED(r);
+        v->delta_valid = 1;
+    }
+}
 static void dir_index_build(vol_t *v);
 
 static vol_t g_vols[MAX_VOL];
@@ -257,6 +266,7 @@ static int usb_path_blocked(int uid, const char *p) {
     return !uid_is_admin(uid) && p && !strncmp(p, "/vol00/", 7);
 }
 static volatile uint64_t g_last_rebuild;
+static time_t g_last_scan_at;   /* 最近一次整次重建结束（含失败尝试），用于每日计划补扫 */
 /* 自动全盘扫描计划：mode 0=关 1=每天 2=每 N 小时 */
 typedef struct {
     int mode; int hour; int minute; int hours;       /* 普通间隔 */
@@ -264,7 +274,6 @@ typedef struct {
 } rebuild_cfg;
 static rebuild_cfg g_rcfg = {0, 3, 0, 6, 0, 0, 480, 0};   /* 默认关闭；用户显式开启 */
 static pthread_mutex_t g_rcfg_mu = PTHREAD_MUTEX_INITIALIZER;
-static int g_last_run_yday = -1;
 static uint64_t g_last_query_ms;
 static uint64_t g_idle_since;
 static uint64_t g_idle_prev_ms;
@@ -472,6 +481,7 @@ static unit_cache_t *unit_cache_get(const char *key) {
             v->records = v->sn.h.rec_count;
             v->built_at = v->sn.h.built_at;
             v->build_ms = v->sn.h.scan_ms;
+            vol_delta_from_snap(v);
             dir_index_build(v);
             u->nvols++;
         } else {
@@ -930,6 +940,7 @@ static void team_add_volumes(void) {
             v->records = v->sn.h.rec_count;
             v->built_at = v->sn.h.built_at;
             v->build_ms = v->sn.h.scan_ms;
+            vol_delta_from_snap(v);
             dir_index_build(v);
         }
         g_nvols++;
@@ -1060,6 +1071,7 @@ static int remote_reconcile_mounts(void) {
             v->records = v->sn.h.rec_count;
             v->built_at = v->sn.h.built_at;
             v->build_ms = v->sn.h.scan_ms;
+            vol_delta_from_snap(v);
             dir_index_build(v);
         }
         g_nvols++;
@@ -1274,14 +1286,45 @@ static uint64_t path_hash64(const char *s) {
     return h;
 }
 
-/* 对比新旧快照，统计新增/删除条目数（按完整路径）。记录过多或内存不足时返回 -1。 */
-static int snapshot_delta(const xl_snap *old, const xl_snap *neu,
-                          uint64_t *added, uint64_t *removed) {
+/* 新扫描结果（store）中的完整路径，与 snap_path 对应 */
+static void store_path(const xl_store *s, const char *root, uint32_t id, char *out, size_t cap) {
+    char tail[8192];
+    size_t pos = sizeof(tail) - 1;
+    tail[pos] = 0;
+    uint32_t guard = 0;
+    for (uint32_t cur = id; cur != XL_ROOT && guard < 4096; guard++) {
+        const xl_rec *r = &s->recs[cur];
+        if (r->name_len == 0) { cur = r->parent; continue; }
+        if (pos < (size_t)r->name_len + 1) break;
+        pos -= r->name_len;
+        memcpy(tail + pos, s->names + r->name_off, r->name_len);
+        tail[--pos] = '/';
+        cur = r->parent;
+    }
+    size_t rl = strlen(root);
+    size_t tl = strlen(tail + pos);
+    if (rl == 1 && root[0] == '/') {
+        size_t n = tl < cap - 1 ? tl : cap - 1;
+        memcpy(out, tail + pos, n);
+        out[n] = 0;
+    } else {
+        size_t n = rl < cap - 1 ? rl : cap - 1;
+        memcpy(out, root, n);
+        size_t m = tl < cap - 1 - n ? tl : cap - 1 - n;
+        memcpy(out + n, tail + pos, m);
+        out[n + m] = 0;
+    }
+}
+
+/* 对比旧快照与本次扫描结果，统计新增/删除条目数（按完整路径，含目录）。
+ * 记录过多或内存不足时返回 -1（此时不写入增删数）。 */
+static int store_delta(const xl_snap *old, const xl_store *neu, const char *root,
+                       uint64_t *added, uint64_t *removed) {
     *added = 0; *removed = 0;
     if (!neu) return -1;
     uint64_t nold = old ? old->h.rec_count : 0;
-    if (!nold) { *added = neu->h.rec_count; return 0; }
-    if (nold + neu->h.rec_count > 2000000ull) return -1;
+    if (!nold) { *added = neu->n; return 0; }
+    if (nold + neu->n > 2000000ull) return -1;
     size_t cap = 16;
     while (cap < (size_t)nold * 2 + 1) cap <<= 1;
     uint64_t *hs = calloc(cap, sizeof *hs);
@@ -1301,8 +1344,8 @@ static int snapshot_delta(const xl_snap *old, const xl_snap *neu,
         used[k] = 1; hs[k] = h; ids[k] = i;
     }
     uint64_t add = 0, match = 0;
-    for (uint32_t i = 0; i < neu->h.rec_count; i++) {
-        snap_path(neu, i, path, sizeof path);
+    for (uint32_t i = 0; i < neu->n; i++) {
+        store_path(neu, root, i, path, sizeof path);
         uint64_t h = path_hash64(path);
         size_t k = (size_t)(h & (cap - 1));
         int found = -1;
@@ -1376,13 +1419,23 @@ static int build_one(int vi, int verbose) {
     index_init(&ix);
     index_build(&ix, &st, verbose);
 
+    /* 与上一次成功快照对比，得到本次新增/删除条目数（含目录），随快照头保存 */
+    uint64_t d_added = 0, d_removed = 0;
+    int d_valid = 0;
+    pthread_rwlock_rdlock(&g_rw);
+    if (v->ok) d_valid = (store_delta(&v->sn, &st, v->root, &d_added, &d_removed) == 0);
+    else { d_added = st.n; d_removed = 0; d_valid = 1; }
+    pthread_rwlock_unlock(&g_rw);
+    if (d_added > 0x7fffffffull || d_removed > 0xffffffffull) d_valid = 0;
+
     char tmp[1100];
     if (snprintf(tmp, sizeof(tmp), "%s.tmp", v->file) >= (int)sizeof(tmp)) {
         store_free(&st); index_free(&ix);
         vol_mark_failed(v, "索引路径过长");
         return -1;
     }
-    if (snapshot_save(tmp, &st, &ix, v->root, scan_ms) < 0) {
+    if (snapshot_save(tmp, &st, &ix, v->root, scan_ms,
+                      (uint32_t)d_added, (uint32_t)d_removed, d_valid) < 0) {
         snprintf(g_err, sizeof(g_err), "%s: 写快照失败", v->root);
         unlink(tmp);
         store_free(&st); index_free(&ix);
@@ -1405,13 +1458,6 @@ static int build_one(int vi, int verbose) {
         vol_mark_failed(v, "快照打开失败");
         return -1;
     }
-    /* 与上一次成功快照对比，得到本次新增/删除条目数（含目录） */
-    uint64_t d_added = 0, d_removed = 0;
-    int d_valid = 0;
-    pthread_rwlock_rdlock(&g_rw);
-    if (v->ok) d_valid = (snapshot_delta(&v->sn, &ns, &d_added, &d_removed) == 0);
-    else { d_added = ns.h.rec_count; d_removed = 0; d_valid = 1; }
-    pthread_rwlock_unlock(&g_rw);
     pthread_rwlock_wrlock(&g_rw);
     if (v->ok) { dir_index_free(v); snapshot_close(&v->sn); }
     v->sn = ns;
@@ -2077,6 +2123,7 @@ static void *build_worker(void *arg) {
     }
     g_build_ms = now_ms() - g_build_start;
     g_last_rebuild = now_ms();
+    g_last_scan_at = time(NULL);
     g_building = 0;
     return NULL;
 }
@@ -2105,6 +2152,7 @@ static void *team_build_worker(void *arg) {
     scan_set_include_team(0);
     g_build_ms = now_ms() - g_build_start;
     g_last_rebuild = now_ms();
+    g_last_scan_at = time(NULL);
     g_building = 0;
     return NULL;
 }
@@ -2380,7 +2428,7 @@ static void *usb_build_worker(void *arg) {
     index_build(&ix, &st, 0);
     char tmp[1200];
     snprintf(tmp, sizeof tmp, "%s.tmp", j->file);
-    int ok = snapshot_save(tmp, &st, &ix, j->root, 0) == 0;
+    int ok = snapshot_save(tmp, &st, &ix, j->root, 0, 0, 0, 0) == 0;
     if (ok && rename(tmp, j->file) != 0) ok = 0;
     if (!ok) unlink(tmp);
     uint64_t ms = now_ms() - t0;
@@ -2520,6 +2568,7 @@ static void *remote_sync_worker(void *arg) {
             fprintf(stderr, "xuanlan: 远程索引对账失败 %s\n", g_vols[i].root);
     }
     g_remote_last_sync = (uint64_t)time(NULL);
+    g_last_scan_at = time(NULL);
     __atomic_store_n(&g_remote_running, 0, __ATOMIC_RELAXED);
     g_building = 0;
     return NULL;
@@ -4782,6 +4831,7 @@ static int schedule_due(void) {
     c = g_rcfg;
     pthread_mutex_unlock(&g_rcfg_mu);
     if (c.mode == 0) return 0;
+    if (g_nvols <= 0) return 0;   /* 没有可扫描的卷时不要每秒重试 */
     int night = c.night_enabled && cfg_in_night(&c);
     if (night && c.night_hours <= 0) return 0;
 
@@ -4804,9 +4854,9 @@ static int schedule_due(void) {
     tm.tm_hour = c.hour; tm.tm_min = c.minute; tm.tm_sec = 0;
     time_t target = mktime(&tm);
     if (target < 0 || now < target) return 0;
-    /* 今天目标时间之后已经扫过就不再扫（重启后 last=启动时刻，也不会立刻重扫） */
-    time_t last_epoch = g_last_rebuild ? now - (time_t)((now_ms() - g_last_rebuild) / 1000) : 0;
-    return last_epoch < target;
+    /* 今天目标时间之后已经扫过就不再扫；按最近一次扫描（成功或尝试）时间判断，
+       重启后若今天的计划时间已过且尚未扫描，会补扫一次。 */
+    return g_last_scan_at < target;
 }
 
 
@@ -5172,9 +5222,7 @@ static void handle_settings_get(sbuf *out, int uid, int admin, int all) {
                        "\"last\":%llu,\"building\":%s}",
                   m, c.hour, c.minute, c.hours,
                   c.night_enabled ? "true" : "false", ns, ne, c.night_hours,
-                  (unsigned long long)(g_last_rebuild
-                      ? time(NULL) - (now_ms() - g_last_rebuild) / 1000
-                      : 0), g_building ? "true" : "false");
+                  (unsigned long long)g_last_scan_at, g_building ? "true" : "false");
     }
     /* 当前用户的检索范围 */
     char (*sc)[512] = xmalloc(sizeof(char[512]) * SCOPE_MAX);
@@ -5323,7 +5371,7 @@ static void handle_settings_post(sbuf *out, const char *body, int uid, int admin
 
     /* 自动扫描计划 */
     rebuild_cfg rc;
-    char ns[16], ne[16];
+    char ns[16] = "00:00", ne[16] = "08:00";
     pthread_mutex_lock(&g_rcfg_mu);
     rc = g_rcfg;
     pthread_mutex_unlock(&g_rcfg_mu);
@@ -5356,6 +5404,9 @@ static void handle_settings_post(sbuf *out, const char *body, int uid, int admin
         g_rcfg = rc;
         pthread_mutex_unlock(&g_rcfg_mu);
     }
+    /* body 未带 rebuild 时，夜晚起止时间也要按当前配置回写，避免写未初始化内容 */
+    fmt_hhmm(rc.night_start, ns, sizeof ns);
+    fmt_hhmm(rc.night_end, ne, sizeof ne);
 
     {
         int sr = save_scope_body(body, uid);
@@ -8119,6 +8170,7 @@ int httpd_serve(const xl_svc_opts *o) {
             v->records = v->sn.h.rec_count;
             v->built_at = v->sn.h.built_at;
             v->build_ms = v->sn.h.scan_ms;
+            vol_delta_from_snap(v);
             dir_index_build(v);
         }
         g_nvols++;
@@ -8173,6 +8225,16 @@ int httpd_serve(const xl_svc_opts *o) {
     fprintf(stderr, "xuanlan serve: %d 个监听, %d 个卷, 索引目录 %s\n", nls, g_nvols, o->idx_dir);
 
     g_last_rebuild = now_ms();
+    {
+        /* 用快照里的上次构建时间初始化，供每日定时扫描判断是否需要补扫 */
+        time_t newest = 0;
+        pthread_rwlock_rdlock(&g_rw);
+        for (int i = 0; i < g_nvols_local; i++)
+            if (g_vols[i].ok && (time_t)g_vols[i].built_at > newest)
+                newest = (time_t)g_vols[i].built_at;
+        pthread_rwlock_unlock(&g_rw);
+        g_last_scan_at = newest;
+    }
     rebuild_cfg_load();
     scan_cfg_load();
     if (!g_auth_mode) {
@@ -8253,7 +8315,6 @@ int httpd_serve(const xl_svc_opts *o) {
                 time_t tnow = time(NULL);
                 struct tm tm;
                 localtime_r(&tnow, &tm);
-                g_last_run_yday = tm.tm_yday + tm.tm_year * 1000;
                 if (g_auth_mode)
                     fprintf(stderr, "xuanlan serve: %s扫描授权目录索引开始\n",
                             g_rcfg.mode == 3 ? "闲置" : "定时");

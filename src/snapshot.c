@@ -49,7 +49,8 @@ static int write_at(int fd, const void *buf, size_t n, uint64_t off) {
 }
 
 int snapshot_save(const char *path, const xl_store *s, const xl_index *ix,
-                  const char *root, uint64_t scan_ms) {
+                  const char *root, uint64_t scan_ms,
+                  uint32_t delta_added, uint32_t delta_removed, int delta_valid) {
     xl_hdr h;
     memset(&h, 0, sizeof(h));
     memcpy(h.magic, XL_MAGIC, 8);
@@ -63,6 +64,7 @@ int snapshot_save(const char *path, const xl_store *s, const xl_index *ix,
     h.root_len = (uint32_t)strlen(root);
     h.built_at = (uint64_t)time(NULL);
     h.scan_ms = scan_ms;
+    h.reserved2 = delta_valid ? XL_DELTA_PACK(delta_added, delta_removed) : 0;
 
     uint64_t off = XL_HDR_SIZE;
     h.rec_off = align_up(off, XL_ALIGN);

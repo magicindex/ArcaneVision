@@ -75,7 +75,7 @@ int xl_unit_scan_to_file(const char *root, const xl_unit_subject *subj,
     int w = snprintf(tmp, sizeof tmp, "%s.tmp-%ld", out_path, (long)getpid());
     int ret = -1;
     if (w > 0 && (size_t)w < sizeof tmp) {
-        if (snapshot_save(tmp, &st, &ix, root, 0) == 0) {
+        if (snapshot_save(tmp, &st, &ix, root, 0, 0, 0, 0) == 0) {
             chmod(tmp, 0600);
             if (rename(tmp, out_path) == 0) ret = 0;
             else unlink(tmp);
@@ -208,7 +208,7 @@ int xl_unit_patch_to_file(const char *root, const char *changed,
     int w = snprintf(tmp, sizeof tmp, "%s.tmp-patch-%ld", out_path, (long)getpid());
     int ret = -1;
     if (w > 0 && (size_t)w < sizeof tmp) {
-        if (snapshot_save(tmp, &dst, &ix, root, 0) == 0) {
+        if (snapshot_save(tmp, &dst, &ix, root, 0, 0, 0, 0) == 0) {
             chmod(tmp, 0600);
             if (rename(tmp, out_path) == 0) ret = 0;
             else unlink(tmp);

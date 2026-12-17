@@ -587,6 +587,8 @@
   .setbox .bad{color:#e2896a}
   #stext.clickable{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
   #authLocalList .hint.bad{color:#f87171}
+  #authLocalList .dadd{color:#34d399}
+  #authLocalList .drem{color:#f87171}
   .setbox .admrow{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#a9bad6;margin:2px 0 8px}
   .setbox .admrow input{accent-color:#3ec7b8}
   .setbox .rbline{display:flex;align-items:center;gap:10px;font-size:12.5px;color:#a9bad6;margin:6px 0}
@@ -752,6 +754,8 @@
   html[data-theme="light"] .setbox .ok{color:#0f9c8c}
   html[data-theme="light"] .setbox .bad{color:#b4532a}
   html[data-theme="light"] #authLocalList .hint.bad{color:#dc2626}
+  html[data-theme="light"] #authLocalList .dadd{color:#0f9c8c}
+  html[data-theme="light"] #authLocalList .drem{color:#dc2626}
   html[data-theme="light"] .setbox .admrow,html[data-theme="light"] .setbox .rbline{color:#33415a}
   html[data-theme="light"] .setbox .rbline select,html[data-theme="light"] .setbox .rbline input{background:#fff;color:#1f2c44;border-color:rgba(15,23,42,.16)}
   html[data-theme="light"] .setbox .tag{color:#0b6b60;border-color:rgba(15,156,140,.4)}
@@ -4523,8 +4527,13 @@
       const scan = v.built_at
         ? ' · ' + (bad ? '上次成功扫描 ' : '上次扫描 ') + timeOf(v.built_at)
         : ' · 尚未扫描';
+      const addN = Number(v.added || 0), remN = Number(v.removed || 0);
+      /* + 绿色、- 红色；数量为 0 时用常规文字颜色 */
       const delta = v.built_at && v.delta_valid
-        ? ' · +' + Number(v.added || 0).toLocaleString() + ' −' + Number(v.removed || 0).toLocaleString()
+        ? ' · ' + (addN ? '<span class="dadd">+' + addN.toLocaleString() + '</span>'
+                        : '+' + addN.toLocaleString()) +
+          ' ' + (remN ? '<span class="drem">−' + remN.toLocaleString() + '</span>'
+                      : '−' + remN.toLocaleString())
         : '';
       const title = (v.built_at && v.delta_valid)
         ? ' title="新增 ' + Number(v.added || 0).toLocaleString() + ' 条、删除 ' +

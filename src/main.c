@@ -280,7 +280,7 @@ int main(int argc, char **argv) {
         index_build(&ix, &st, 1);
 
         uint64_t t1 = now_ms();
-        if (snapshot_save(out, &st, &ix, root, scan_ms) < 0) {
+        if (snapshot_save(out, &st, &ix, root, scan_ms, 0, 0, 0) < 0) {
             store_free(&st);
             index_free(&ix);
             return 1;

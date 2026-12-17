@@ -43,6 +43,15 @@ typedef struct {
 
 _Static_assert(sizeof(xl_rec) == 20, "xl_rec must stay 20 bytes");
 
+/* 快照头 reserved2：该卷相对上一版快照的增删条目数
+ * bit63=有效，bits 62..32=新增，bits 31..0=删除 */
+#define XL_DELTA_VALID_BIT (1ull << 63)
+#define XL_DELTA_PACK(a, r) (XL_DELTA_VALID_BIT | \
+    (((uint64_t)(a) & 0x7fffffffu) << 32) | ((uint64_t)(r) & 0xffffffffu))
+#define XL_DELTA_HAS(v) (((v) & XL_DELTA_VALID_BIT) != 0)
+#define XL_DELTA_ADDED(v) (((v) >> 32) & 0x7fffffffu)
+#define XL_DELTA_REMOVED(v) ((v) & 0xffffffffu)
+
 /* 快照头：定长 128 字节，各段 4KB 对齐 */
 typedef struct {
     char     magic[8];        /* "XLANIDX" */
@@ -137,7 +146,8 @@ int  tri_foreach(const xl_index *ix, uint32_t tg,
 
 /* ---- snapshot.c ---- */
 int  snapshot_save(const char *path, const xl_store *s, const xl_index *ix,
-                   const char *root, uint64_t scan_ms);
+                   const char *root, uint64_t scan_ms,
+                   uint32_t delta_added, uint32_t delta_removed, int delta_valid);
 typedef struct {
     void    *map;
     size_t   map_len;
