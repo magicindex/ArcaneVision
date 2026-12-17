@@ -2539,6 +2539,34 @@
   }
 
   function downloadFile(p){ window.open(API + 'file?path=' + encodeURIComponent(p) + '&dl=1', '_blank'); }
+  /* 打包下载：用隐藏 iframe + POST 表单提交（避免长路径超出 URL 长度限制） */
+  function archiveDownload(paths){
+    if (!paths || !paths.length) return;
+    let frame = document.getElementById('arcFrame');
+    if (!frame) {
+      frame = document.createElement('iframe');
+      frame.id = 'arcFrame'; frame.name = 'arcFrame';
+      frame.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+      document.body.appendChild(frame);
+    }
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = API + 'archive';
+    form.target = 'arcFrame';
+    form.style.display = 'none';
+    for (const p of paths) {
+      const inp = document.createElement('input');
+      inp.type = 'hidden'; inp.name = 'path'; inp.value = p;
+      form.appendChild(inp);
+    }
+    document.body.appendChild(form);
+    form.submit();
+    setTimeout(() => form.remove(), 3000);
+    say(paths.length === 1 ? '正在打包下载…' : ('正在打包 ' + paths.length + ' 项…'));
+  }
+  window.addEventListener('message', e => {
+    if (e && e.data && e.data.xlArchiveError) alert('打包下载失败：' + e.data.xlArchiveError);
+  });
   // 没有内置渲染器的格式：优先交给已安装的预览/文档应用，否则明确询问是否下载，
   // 不再把 application/octet-stream 塞进 iframe 让用户对着空白面板猜
   function noBuiltinPreview(p, why){
@@ -3322,6 +3350,7 @@
   const selbar = document.createElement('div');
   selbar.className = 'selbar';
   selbar.innerHTML = '<span id="seln">已选 0 项</span>' +
+    '<button id="seldl">下载</button>' +
     '<button id="selcp">复制到…</button><button id="selmv">移动到…</button>' +
     '<button class="danger" id="seldel">移到回收站</button>' +
     '<button class="plain" id="selclear">取消选择</button>';
@@ -3331,6 +3360,11 @@
     selbar.querySelector('#seln').textContent = '已选 ' + n + ' 项';
     selbar.classList.toggle('on', n > 0);
     document.body.classList.toggle('sel', n > 0);
+    /* 单选文件显示「下载」；单选文件夹或多选显示「打包下载」 */
+    let only = null;
+    if (n === 1) for (const v of picked.values()) only = v;
+    const dl = selbar.querySelector('#seldl');
+    if (dl) dl.textContent = (n === 1 && only && !only.dir) ? '下载' : '打包下载';
     updateTop();
   }
   function togglePick(it){
@@ -3349,6 +3383,12 @@
     syncSelbar();
   }
   selbar.querySelector('#selclear').onclick = clearPick;
+  selbar.querySelector('#seldl').onclick = () => {
+    const arr = [...picked.values()];
+    if (!arr.length) return;
+    if (arr.length === 1 && !arr[0].dir) downloadFile(arr[0].path);
+    else archiveDownload(arr.map(x => x.path));
+  };
 
   function refreshTrashCount(){
     fetch(API + 'trash').then(r => r.json()).then(d => {
@@ -3498,7 +3538,10 @@
       how === 'fnpreview' ? '预览（飞牛）' :
       (how === 'download' ? '下载' : '打开');
     ctx.querySelector('[data-a="raw"]').style.display = how === 'docs' ? '' : 'none';
-    ctx.querySelector('[data-a="dl"]').style.display = it.dir ? 'none' : '';
+    const multiSel = picked.size > 1 && picked.has(it.path);
+    const dlEl = ctx.querySelector('[data-a="dl"]');
+    dlEl.style.display = '';
+    dlEl.textContent = (multiSel || it.dir) ? '打包下载' : '下载';
     ctx.classList.add('on');
     if (!coarse) {
       const w = ctx.offsetWidth, h = ctx.offsetHeight;
@@ -3533,7 +3576,9 @@
       if (!confirm('将 ' + paths.length + ' 项移到回收站？')) return;
       trashPaths(paths);
     } else if (a === 'dl') {
-      window.open(API + 'file?path=' + encodeURIComponent(it.path) + '&dl=1', '_blank');
+      if (picked.size > 1 && picked.has(it.path)) archiveDownload([...picked.keys()]);
+      else if (it.dir) archiveDownload([it.path]);
+      else downloadFile(it.path);
     } else if (a === 'copy') {
       copy(it.path);
     }

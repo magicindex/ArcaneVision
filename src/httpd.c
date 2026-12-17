@@ -6653,6 +6653,340 @@ static void dump_header_names_once(const char *req) {
 static uid_t g_www_uid = (uid_t)-1;
 static gid_t g_www_gid = (gid_t)-1;
 
+
+/* ---------- 打包下载：按当前用户可见范围生成 ZIP 并流式返回 ---------- */
+struct arch_ctx { int uid, admin; int files; uint64_t bytes; char stage[PATH_MAX]; };
+
+static void arch_rmtree(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+                if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+                char cp[PATH_MAX];
+                if (snprintf(cp, sizeof cp, "%s/%s", path, e->d_name) < (int)sizeof cp)
+                    arch_rmtree(cp);
+            }
+            closedir(d);
+        }
+        rmdir(path);
+    } else {
+        unlink(path);
+    }
+}
+
+/* 顶层条目重名时生成唯一名称：a.txt -> a (2).txt；目录 -> dir (2) */
+static void arch_unique_name(const char *base, int is_dir, const char *stage,
+                             char *out, size_t cap) {
+    char stem[NAME_MAX + 1], ext[64];
+    snprintf(stem, sizeof stem, "%s", base);
+    ext[0] = 0;
+    if (!is_dir) {
+        const char *dot = strrchr(base, '.');
+        if (dot && dot != base && strlen(dot) <= 16) {
+            size_t sl = (size_t)(dot - base);
+            if (sl < sizeof stem) {
+                memcpy(stem, base, sl); stem[sl] = 0;
+                snprintf(ext, sizeof ext, "%s", dot);
+            }
+        }
+    }
+    for (int n = 1; n < 10000; n++) {
+        if (n == 1) snprintf(out, cap, "%s%s", stem, ext);
+        else snprintf(out, cap, "%s (%d)%s", stem, n, ext);
+        char probe[PATH_MAX];
+        struct stat sb;
+        if (snprintf(probe, sizeof probe, "%s/%s", stage, out) >= (int)sizeof probe) continue;
+        if (lstat(probe, &sb) != 0) return;
+    }
+}
+
+/* 递归建立 staging 树：目录为真实目录，允许的文件用符号链接指向原路径
+ * （zip 默认跟随符号链接，归档内路径保持相对层级）。逐项按请求用户 ACL 过滤。 */
+static void arch_walk(struct arch_ctx *c, const char *src, const char *dst, int depth) {
+    if (depth > 64) return;
+    DIR *d = opendir(src);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        const char *n = e->d_name;
+        if (!strcmp(n, ".") || !strcmp(n, "..")) continue;
+        size_t nl = strlen(n);
+        if (scan_skip_hidden() && scan_name_skip(n, nl)) continue;
+        char sp[PATH_MAX], dp[PATH_MAX];
+        if (snprintf(sp, sizeof sp, "%s/%s", src, n) >= (int)sizeof sp) continue;
+        if (snprintf(dp, sizeof dp, "%s/%s", dst, n) >= (int)sizeof dp) continue;
+        if (system_path(sp)) continue;
+        if (!c->admin && !strncmp(sp, "/vol00/", 7)) continue;
+        struct stat sb;
+        if (lstat(sp, &sb) != 0) continue;
+        if (S_ISLNK(sb.st_mode)) continue;   /* 不跟随目录内的符号链接，避免越出授权范围 */
+        if (S_ISDIR(sb.st_mode)) {
+            if (sysnoise_name(n, (uint16_t)nl)) continue;
+            if (c->uid >= 0 && !perm_dir_listable((uid_t)c->uid, sp)) continue;
+            if (mkdir(dp, 0700) != 0) continue;
+            arch_walk(c, sp, dp, depth + 1);
+        } else if (S_ISREG(sb.st_mode)) {
+            if (c->uid >= 0 && !perm_mode_readable((uid_t)c->uid, sp, &sb)) continue;
+            if (symlink(sp, dp) != 0) continue;
+            c->files++;
+            c->bytes += (uint64_t)sb.st_size;
+        }
+    }
+    closedir(d);
+}
+
+/* 校验顶层路径：必须是 /vol 下的真实路径，且当前用户可读/可列 */
+static int arch_top_ok(const char *raw, int uid, int admin, char *real, size_t cap, int *is_dir) {
+    if (!raw || strncmp(raw, "/vol", 4) || strstr(raw, "..") || strlen(raw) >= PATH_MAX) return -1;
+    if (!realpath(raw, real)) return -1;
+    if (strncmp(real, "/vol", 4) || system_path(real)) return -1;
+    if (!admin && !strncmp(real, "/vol00/", 7)) return -1;
+    struct stat st;
+    if (stat(real, &st) != 0) return -1;
+    if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)) return -1;
+    if (uid >= 0) {
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof dir, "%s", real);
+        char *sl = strrchr(dir, '/');
+        if (sl && sl != dir) {
+            *sl = 0;
+            if (!perm_dir_listable((uid_t)uid, dir)) return -1;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            if (!perm_dir_listable((uid_t)uid, real)) return -1;
+        } else if (!perm_file_readable((uid_t)uid, real)) {
+            return -1;
+        }
+    }
+    *is_dir = S_ISDIR(st.st_mode);
+    return 0;
+}
+
+static void arch_urlenc(const char *s, char *out, size_t cap) {
+    size_t o = 0;
+    static const char hx[] = "0123456789ABCDEF";
+    for (const unsigned char *p = (const unsigned char *)s; *p && o + 4 < cap; p++) {
+        if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+            (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' || *p == '.' || *p == '~') {
+            out[o++] = (char)*p;
+        } else {
+            out[o++] = '%'; out[o++] = hx[*p >> 4]; out[o++] = hx[*p & 15];
+        }
+    }
+    out[o] = 0;
+}
+
+/* 错误时返回一个小 HTML，通过 postMessage 让父页面提示（下载用隐藏 iframe） */
+static void arch_error(int fd, int code, const char *msg) {
+    char esc[600];
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)msg; *p && o + 8 < sizeof esc; p++) {
+        if (*p == '"' || *p == '\\') { esc[o++] = '\\'; esc[o++] = (char)*p; }
+        else if (*p == '\n') { esc[o++] = '\\'; esc[o++] = 'n'; }
+        else if (*p < 0x20) esc[o++] = ' ';
+        else esc[o++] = (char)*p;
+    }
+    esc[o] = 0;
+    char body[900];
+    int bl = snprintf(body, sizeof body,
+        "<!doctype html><meta charset=utf-8><script>parent.postMessage({xlArchiveError:\"%s\"},\"*\");</script>",
+        esc);
+    if (bl < 0) bl = 0;
+    if (bl > (int)sizeof body - 1) bl = (int)sizeof body - 1;
+    const char *st = code == 400 ? "Bad Request" : (code == 403 ? "Forbidden" :
+                      (code == 404 ? "Not Found" : "Error"));
+    char hdr[256];
+    int hl = snprintf(hdr, sizeof hdr,
+        "HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\n"
+        "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        code, st, bl);
+    write_all(fd, hdr, (size_t)hl);
+    write_all(fd, body, (size_t)bl);
+}
+
+static const char *arch_zip_bin(void) {
+    static const char *cands[] = { "/usr/bin/zip", "/bin/zip", "/usr/local/bin/zip" };
+    for (size_t i = 0; i < sizeof cands / sizeof cands[0]; i++)
+        if (access(cands[i], X_OK) == 0) return cands[i];
+    return NULL;
+}
+
+static int arch_chunk(int fd, const char *data, size_t n) {
+    char hdr[32];
+    int hl = snprintf(hdr, sizeof hdr, "%zx\r\n", n);
+    if (hl <= 0 || write_all(fd, hdr, (size_t)hl) != 0) return -1;
+    if (write_all(fd, data, n) != 0) return -1;
+    return write_all(fd, "\r\n", 2);
+}
+
+static void handle_archive(int fd, const char *params, int uid, int admin) {
+    enum { ARCH_MAX = 2048 };
+    char (*paths)[PATH_MAX] = calloc(ARCH_MAX, PATH_MAX);
+    if (!paths) { arch_error(fd, 500, "内存不足"); return; }
+    int isdir[ARCH_MAX];
+    int npaths = 0, overflow = 0;
+    if (params && *params) {
+        const char *p = params;
+        while (*p) {
+            const char *amp = strchr(p, '&');
+            size_t seg = amp ? (size_t)(amp - p) : strlen(p);
+            if (seg > 5 && !strncmp(p, "path=", 5)) {
+                char val[PATH_MAX];
+                url_decode(p + 5, seg - 5, val, sizeof val);
+                if (val[0]) {
+                    if (npaths < ARCH_MAX) {
+                        snprintf(paths[npaths], PATH_MAX, "%s", val);
+                        npaths++;
+                    } else overflow = 1;
+                }
+            }
+            if (!amp) break;
+            p = amp + 1;
+        }
+    }
+    if (overflow) { free(paths); arch_error(fd, 400, "一次最多打包 2048 项，请分批选择"); return; }
+    if (!npaths) { free(paths); arch_error(fd, 400, "没有选择要下载的文件"); return; }
+
+    int valid = 0;
+    for (int i = 0; i < npaths; i++) {
+        char real[PATH_MAX];
+        int d = 0;
+        if (arch_top_ok(paths[i], uid, admin, real, sizeof real, &d) != 0) continue;
+        snprintf(paths[valid], PATH_MAX, "%s", real);
+        isdir[valid] = d;
+        valid++;
+    }
+    if (!valid) {
+        free(paths);
+        arch_error(fd, 404, "没有可下载的文件（路径不存在或无权限）");
+        return;
+    }
+
+    char stage[PATH_MAX];
+    snprintf(stage, sizeof stage, "/tmp/xl-archive-XXXXXX");
+    if (!mkdtemp(stage)) {
+        snprintf(stage, sizeof stage, "%s/.archive-XXXXXX", g_idx_dir);
+        if (!mkdtemp(stage)) {
+            free(paths);
+            arch_error(fd, 500, "无法创建临时目录");
+            return;
+        }
+    }
+    struct arch_ctx c;
+    memset(&c, 0, sizeof c);
+    c.uid = uid; c.admin = admin;
+    snprintf(c.stage, sizeof c.stage, "%s", stage);
+    int created = 0;
+    for (int i = 0; i < valid; i++) {
+        const char *base = strrchr(paths[i], '/');
+        base = base ? base + 1 : paths[i];
+        if (!*base) continue;
+        char name[NAME_MAX + 48];
+        arch_unique_name(base, isdir[i], stage, name, sizeof name);
+        char dst[PATH_MAX];
+        if (snprintf(dst, sizeof dst, "%s/%s", stage, name) >= (int)sizeof dst) continue;
+        if (isdir[i]) {
+            if (mkdir(dst, 0700) != 0) continue;
+            arch_walk(&c, paths[i], dst, 0);
+            created++;
+        } else {
+            if (symlink(paths[i], dst) != 0) continue;
+            c.files++;
+            created++;
+        }
+    }
+    const char *zipbin = arch_zip_bin();
+    if (!created || !zipbin) {
+        arch_rmtree(stage);
+        free(paths);
+        arch_error(fd, 500, !created ? "没有可下载的文件" : "系统缺少 zip 命令");
+        return;
+    }
+
+    /* 归档文件名：单目录用目录名.zip，否则 玄览打包-日期时间.zip */
+    char disp[512], enc[1400];
+    if (valid == 1 && isdir[0]) {
+        const char *base = strrchr(paths[0], '/');
+        snprintf(disp, sizeof disp, "%s.zip", base ? base + 1 : "files");
+    } else {
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        snprintf(disp, sizeof disp, "玄览打包-%04d%02d%02d-%02d%02d%02d.zip",
+                 tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                 tm.tm_hour, tm.tm_min, tm.tm_sec);
+    }
+    arch_urlenc(disp, enc, sizeof enc);
+
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        arch_rmtree(stage); free(paths);
+        arch_error(fd, 500, "无法创建管道");
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]); close(pfd[1]);
+        arch_rmtree(stage); free(paths);
+        arch_error(fd, 500, "无法启动打包进程");
+        return;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        if (pfd[1] != 1) { dup2(pfd[1], 1); close(pfd[1]); }
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); if (nul > 2) close(nul); }
+        if (fd > 2) close(fd);
+        if (chdir(stage) != 0) _exit(126);
+        char *argv[] = { (char *)zipbin, "-q", "-r", "-", ".", NULL };
+        execv(zipbin, argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+
+    char hdr[2200];
+    int hl = snprintf(hdr, sizeof hdr,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n"
+        "Content-Disposition: attachment; filename=\"xuanlan-archive.zip\"; filename*=UTF-8''%s\r\n"
+        "Transfer-Encoding: chunked\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        enc);
+    int werr = hl <= 0 || write_all(fd, hdr, (size_t)hl) != 0;
+    char *buf = malloc(64 * 1024);
+    if (!werr && buf) {
+        for (;;) {
+            ssize_t r = read(pfd[0], buf, 64 * 1024);
+            if (r <= 0) break;
+            if (arch_chunk(fd, buf, (size_t)r) != 0) {
+                kill(pid, SIGTERM);
+                werr = 1;
+                break;
+            }
+        }
+    }
+    free(buf);
+    close(pfd[0]);
+    if (!werr) write_all(fd, "0\r\n\r\n", 5);
+    int status = 0;
+    for (int i = 0; i < 40; i++) {
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) break;
+        if (w < 0) break;
+        usleep(50 * 1000);
+    }
+    if (waitpid(pid, &status, WNOHANG) == 0) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+    }
+    arch_rmtree(stage);
+    free(paths);
+    fprintf(stderr, "xuanlan archive: %d 项, %d 个文件, %.1f MB%s\n",
+            valid, c.files, (double)c.bytes / 1048576.0, werr ? "（连接中断）" : "");
+}
+
 static void handle_client(int fd) {
     int is_unix = 0;
     /* 空闲连接不能永久占住 worker */
@@ -7015,6 +7349,17 @@ static void handle_client(int fd) {
         return;
     } else if (!strcmp(pathonly, "/api/thumb")) {
         handle_thumb(&body, qs, uid, &code, &ctype);
+    } else if (!strcmp(pathonly, "/api/archive")) {
+        if (strcmp(method, "GET") != 0 && strcmp(method, "POST") != 0) {
+            code = 405;
+            sb_puts(&body, "{\"error\":\"use GET or POST\"}");
+        } else {
+            const char *params = strcmp(method, "POST") == 0 ? req_body : qs;
+            handle_archive(fd, params, uid, admin);
+            free(body.p);
+            close(fd);
+            return;
+        }
     } else if (!strcmp(pathonly, "/api/file")) {
         handle_file(&body, req, qs, uid, &code, &ctype);
     } else if (!strcmp(pathonly, "/healthz")) {

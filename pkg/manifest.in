@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.38：商店版启动改为先监听后加载，打开即显示启动中；原版固定 0.10.75。"""
+changelog                    = """0.11.39：商店版新增打包下载（多选或文件夹），单选文件仍为直接下载；原版固定 0.10.75。"""
 checksum                     = @CHECKSUM@

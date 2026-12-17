@@ -1045,7 +1045,7 @@ make install    # 装到 /usr/local/bin
 ### 发布包
 
 - 原版（固定 0.10.75）：`dist/xuanlan_0.10.75_amd64.fpk`
-- 商店版（当前 0.11.38）：`dist/com.cyberzero.xuanlan_0.11.38_amd64.fpk`
+- 商店版（当前 0.11.39）：`dist/com.cyberzero.xuanlan_0.11.39_amd64.fpk`
 
 ### 两个版本
 
@@ -1054,10 +1054,10 @@ make install    # 装到 /usr/local/bin
 | 版本 | 包名 / 入口 | 权限 | 构建命令 |
 | --- | --- | --- | --- |
 | 原版（固定 0.10.75，本地 root 全盘） | `xuanlan`，统一网关 `/app/xuanlan/`，端口 8971 | `run-as: root`，全盘索引，raw ext4 / fanotify / USB / 远程挂载 | 固定 0.10.75 提交构建；产物 `xuanlan_0.10.75_amd64.fpk`，不再随商店版改动 |
-| 飞牛商店版（当前版本） | `com.cyberzero.xuanlan`，统一网关 `/app/com-cyberzero-xuanlan-main/` | `run-as: package`，只索引管理员授权目录，按飞牛 ACL 过滤，设置页提供「定时扫描」，按计划重建飞牛授权目录索引，并显示上次扫描时间/耗时/结果 | `APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.38 bash scripts/build-fpk.sh` |
+| 飞牛商店版（当前版本） | `com.cyberzero.xuanlan`，统一网关 `/app/com-cyberzero-xuanlan-main/` | `run-as: package`，只索引管理员授权目录，按飞牛 ACL 过滤，设置页提供「定时扫描」，按计划重建飞牛授权目录索引，并显示上次扫描时间/耗时/结果 | `APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.39 bash scripts/build-fpk.sh` |
 
 - 原版产物：`dist/xuanlan_0.10.75_amd64.fpk`（裸包名 `dist/xuanlan.fpk`）
-- 商店版产物：`dist/com.cyberzero.xuanlan_0.11.38_amd64.fpk`（裸包名 `dist/com.cyberzero.xuanlan.fpk`）
+- 商店版产物：`dist/com.cyberzero.xuanlan_0.11.39_amd64.fpk`（裸包名 `dist/com.cyberzero.xuanlan.fpk`）
 - 两者数据目录、systemd/应用中心记录、端口互不影响，可并存；
 - 商店版无 fanotify，设置页提供「定时扫描」（每天/周期/闲置、夜间模式），按计划自动重建授权目录索引；
 - 「飞牛授权目录」每项显示最后一次扫描时间与新增/删除条数（+N −M）；
@@ -1065,12 +1065,12 @@ make install    # 装到 /usr/local/bin
 
 ### Root 版与商店版区别
 
-| 对比项 | Root 版（原版，固定 0.10.75） | 商店版（当前 0.11.38） |
+| 对比项 | Root 版（原版，固定 0.10.75） | 商店版（当前 0.11.39） |
 | --- | --- | --- |
 | 定位 | 本地自用、手动安装 | 飞牛应用中心上架分发，专为飞牛开发的秒级搜索工具 |
 | 运行身份 | `run-as: root`，创建系统 systemd 单元 | `run-as: package`（包用户 `com-cyberzero-xuanlan`），由应用中心托管启停 |
 | 包名 / 入口 | `xuanlan`，`/app/xuanlan/`，端口 8971 | `com.cyberzero.xuanlan`，`/app/com-cyberzero-xuanlan-main/`，端口 8972 |
-| 安装包 | `xuanlan_0.10.75_amd64.fpk` | `com.cyberzero.xuanlan_0.11.38_amd64.fpk` |
+| 安装包 | `xuanlan_0.10.75_amd64.fpk` | `com.cyberzero.xuanlan_0.11.39_amd64.fpk` |
 | 索引范围 | 自动探测的 `/vol1`–`/vol8` 全盘卷 | 仅管理员在「应用中心 → 玄览 → 可访问文件」授权的飞牛授权目录 |
 | 索引方式 | raw ext4 裸扫 + 目录遍历，多卷 | 目录遍历；关闭 raw ext4 |
 | 实时更新 | fanotify 实时增量 + 定时全盘对账 | 无 fanotify，靠「定时扫描」按计划重建授权目录索引 |
@@ -1080,15 +1080,15 @@ make install    # 装到 /usr/local/bin
 | 设置页 | 完整设置（本地范围、团队、USB、远程、扫描模式等） | 精简为打开位置、鼠标、打开方式、定时扫描、忽略隐藏项、高级搜索、飞牛授权目录 |
 | 目录状态 | 卷状态与条数 | 飞牛授权目录：可读/可写、条数、上次扫描时间、+N −M；失效目录标红并标注「不可用」，点击顶部「部分卷不可用」可查看列表 |
 | 结果加载 | — | 滚动到底部自动加载剩余结果（已取消「继续加载」按钮） |
-| 更新策略 | 固定 0.10.75，不再随商店版改动 | 持续迭代，当前 0.11.38 |
+| 更新策略 | 固定 0.10.75，不再随商店版改动 | 持续迭代，当前 0.11.39 |
 
 ### 最终版本对比
 
-| 项目 | Root 版最终版 0.10.75 | 商店版最终版 0.11.38 |
+| 项目 | Root 版最终版 0.10.75 | 商店版最终版 0.11.39 |
 | --- | --- | --- |
-| 版本号 | 0.10.75（固定） | 0.11.38 |
-| 产物 | `xuanlan_0.10.75_amd64.fpk`（2,235,539 字节） | `com.cyberzero.xuanlan_0.11.38_amd64.fpk`（2,267,459 字节） |
-| SHA-256 | `c1d45896d9a05ce7e0ff04d54c5f8af02fc73defe19beeebdfc6be7f12602ae3` | `d59e4b8df249a413fcf361b17bcaebe9f74949b0b7dda6fe92f2fd5a2e432671` |
+| 版本号 | 0.10.75（固定） | 0.11.39 |
+| 产物 | `xuanlan_0.10.75_amd64.fpk`（2,235,539 字节） | `com.cyberzero.xuanlan_0.11.39_amd64.fpk`（2,280,495 字节） |
+| SHA-256 | `c1d45896d9a05ce7e0ff04d54c5f8af02fc73defe19beeebdfc6be7f12602ae3` | `92e68a297644276afb9460c51f2c42f81a7cd720ed8d75f34cc75920a52deb29` |
 | 核心能力 | 全盘索引、raw ext4、fanotify 实时增量、定时全盘对账、USB/远程/团队文件夹、共享/隔离/混合扫描模式、应用内 ACL 与严格模式 | 飞牛授权目录索引、飞牛 ACL 多用户过滤、定时扫描（每天/周期/闲置/夜间）、上次扫描时间/耗时/结果、每目录 +N −M、不可用目录标红与列表、滚动自动加载、搜索 stat 缓存与快照预热 |
 | 入口 / 端口 | `/app/xuanlan/`，8971 | `/app/com-cyberzero-xuanlan-main/`，8972 |
 | 适用场景 | 本机自用、需要全盘实时索引/USB/远程挂载 | 飞牛应用中心上架、多用户 NAS、按飞牛授权目录与 ACL 隔离 |
@@ -1100,22 +1100,23 @@ make install    # 装到 /usr/local/bin
 - 搜索结果滚动自动加载；修复刷新按钮不停转；修复重启后设置回默认、设置页部分项未初始化等问题；
 - 简介更新为「专为飞牛开发的秒级搜索工具」；
 - 启动优化：先监听后加载，打开即显示「正在启动…」后自动就绪；搜索路径 stat 缓存与重建后快照预热。
+- 打包下载：多选文件/文件夹或单选文件夹显示「打包下载」，服务端按当前用户 ACL 过滤后流式生成 ZIP；单选文件仍显示「下载」。
 
 ### FPK 打包与上架签名
 
 ```
 # 本机 / 本地调试包（root 全盘版，appname=xuanlan，端口 8971）
-APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.38 bash scripts/build-fpk.sh
+APPNAME=xuanlan PORT=8971 STORE=0 VERSION=0.11.39 bash scripts/build-fpk.sh
 
 # 应用中心商店包（包用户 + 管理员授权目录，必须带 STORE=1）
-APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.38 bash scripts/build-fpk.sh
+APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.39 bash scripts/build-fpk.sh
 
 # 商店版上架要求：Web/后台进程不能用 root。应用以包用户运行，
 # 通过 trim.file.getSharedAccessibleFolders 查询管理员在「应用设置 → 授权目录」
 # 中授予的目录，只索引授权目录；raw ext4/fanotify/USB/远程挂载在商店版关闭。
 
 # 应用中心上架包（包名必须与开发者中心应用一致，端口用 8972 避开本机调试版）
-APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.38 bash scripts/build-fpk.sh
+APPNAME=com.cyberzero.xuanlan PORT=8972 STORE=1 VERSION=0.11.39 bash scripts/build-fpk.sh
 ```
 
 - `APPNAME` 决定包名、网关前缀 `/app/<appname>`、systemd 单元名与数据目录；

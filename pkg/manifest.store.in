@@ -22,5 +22,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.38：打开应用不再长时间白屏/连接中：先监听后加载，页面立即可用并显示「正在启动…」，完成自动就绪。"""
+changelog                    = """0.11.39：新增打包下载：多选文件/文件夹或单选文件夹可打包为 ZIP，单选文件显示下载。"""
 checksum                     = @CHECKSUM@
