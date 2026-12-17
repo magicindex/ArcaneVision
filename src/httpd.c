@@ -7934,6 +7934,10 @@ int httpd_serve(const xl_svc_opts *o) {
         struct passwd *pw = getpwnam("www-data");
         if (pw) { g_www_uid = pw->pw_uid; g_www_gid = pw->pw_gid; }
     }
+    const char *acl_env = getenv("XL_ACL_UID");
+    g_acl_uid = acl_env ? atoi(acl_env) : -1;
+    g_ui_dir = o->ui_dir;
+    snprintf(g_idx_dir, sizeof(g_idx_dir), "%s", o->idx_dir);
     /* 严格模式：默认开启；settings.json 里可关闭 */
     {
         char sp[1200];
@@ -7957,10 +7961,6 @@ int httpd_serve(const xl_svc_opts *o) {
                 snprintf(g_search_sep, sizeof g_search_sep, "space");
         }
     }
-    const char *acl_env = getenv("XL_ACL_UID");
-    g_acl_uid = acl_env ? atoi(acl_env) : -1;
-    g_ui_dir = o->ui_dir;
-    snprintf(g_idx_dir, sizeof(g_idx_dir), "%s", o->idx_dir);
     snprintf(g_trash, sizeof(g_trash), "%s/trash", g_idx_dir);
     mkdir(g_trash, 0755);
     mkdir(o->idx_dir, 0755);

@@ -1098,7 +1098,7 @@
   <div class="empty" id="empty">
     <div class="big">◍</div>
     输入任意字符开始检索<br>
-    索引覆盖本机全部存储卷，结果实时返回
+    <span id="emptyHint">索引覆盖本机全部存储卷，结果实时返回</span>
   </div>
 
   <footer>
@@ -4542,7 +4542,7 @@
         });
         // 商店版不展示本地卷列表/本地卷开关，只保留飞牛授权目录。
         // 注意：这里只隐藏、不移除节点——保存设置仍会读取这些控件的值。
-        ['#localRow', '#localRangeBlock'].forEach(sel => {
+        ['#localRow', '#localHint', '#localRangeBlock'].forEach(sel => {
           const el = setmask.querySelector(sel);
           if (el) el.style.display = 'none';
         });
@@ -4566,7 +4566,6 @@
         }
         // 合并：授权目录并入「本地检索」卡片；检索范围/权限以飞牛授权为主
         const vols = state.volumes || [];
-        const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
         const lc = setmask.querySelector('#localCard');
         if (lc) {
           const h = lc.querySelector('h3');
@@ -4609,7 +4608,7 @@
           : '默认共享；隔离用户每人一份，隔离组每组一份，未分类回退共享。';
         setmask.querySelectorAll('.modeDoc').forEach(x =>
           x.classList.toggle('on', x.dataset.mode === m));
-        renderScanCandidates();
+        if (!(state && state.authMode)) renderScanCandidates();
       };
       const rb = setmask.querySelector('#restartBtn');
       if (rb) rb.onclick = async () => {
@@ -4621,7 +4620,7 @@
             if (sm) sm.onchange = syncScan;
       syncScan();
       renderScanStatus();
-      renderRemoteList();
+      if (!(state && state.authMode)) renderRemoteList();
     }
     const box = setmask.querySelector('#assoc');
     box.className = 'agrid';
@@ -4725,12 +4724,11 @@
     const rh = setmask.querySelector('#localRangeHint');
     if (state && state.authMode) {
       /* 商店版：检索范围与权限完全由飞牛授权目录决定，不渲染本地 ACL 范围树。
-         保留这些节点（只隐藏），保存设置时仍能读到默认值。 */
+         保留这些节点（只隐藏）；不要 return——后面的搜索/隐藏项等设置仍需初始化。 */
       if (rh) rh.textContent = '目录权限以飞牛授权为准。';
       const rb = setmask.querySelector('#localRangeBlock');
       if (rb) rb.style.display = 'none';
-      return;
-    }
+    } else {
     if (rh) rh.textContent = '本地 ACL/范围只管理 ' + localVols() + '；远程挂载与远程凭据在下方「远程挂载」卡片独立管理。';
     list.innerHTML = '<div>读取中…</div>';
     const allAvail = (settings.scopeAvailable && settings.scopeAvailable.paths) || [];
@@ -4915,16 +4913,6 @@
     }
     for (const it of avail) addRow(list, it.path, it.kind, 0);
     refreshInherit();
-    function setChecked(fn){
-      const next = new Set();
-      avail.forEach(a => { if (fn(a.path, a.kind)) next.add(a.path); });
-      checked.clear(); next.forEach(p => checked.add(p));
-      const snapshot = new Set(checked);
-      list.innerHTML = '';
-      for (const it of avail) addRow(list, it.path, it.kind, 0);
-      refreshInherit();
-      // 恢复子目录勾选状态不需要深展开，父级已覆盖
-      void snapshot;
     }
     {
       const srow = setmask.querySelector('#strictRow');
@@ -4961,18 +4949,19 @@
     {
       const tcb = setmask.querySelector('#teamEnabled');
       if (tcb) tcb.checked = settings.teamEnabled !== false;
-      renderTeamList();
+      if (!(state && state.authMode)) renderTeamList();
       const lcb = setmask.querySelector('#localEnabled');
       if (lcb) lcb.checked = settings.localEnabled !== false;
       const lh = setmask.querySelector('#localHint');
       if (lh) lh.textContent = (settings.localEnabled !== false) ? '本地检索已启用' : '本地检索已关闭';
       const ar = setmask.querySelector('#aclRefresh');
-      if (ar) ar.onclick = () => { reloadSettings(); };
+      if (ar && !(state && state.authMode)) ar.onclick = () => { reloadSettings(); };
       const rebuildScope = (scope) => fetch(API + 'rebuild', { method: 'POST',
         headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope }) })
         .then(r => r.json()).then(x => {
           if (!x || x.ok === false) throw new Error(x && x.error || '启动失败');
-          say(scope === 'team' ? '正在重建团队索引' : '正在重建本地索引');
+          say(scope === 'team' ? '正在重建团队索引' :
+            ((state && state.authMode) ? '正在重建飞牛授权目录索引' : '正在重建本地索引'));
         }).catch(e => alert('重建失败：' + (e && e.message || e)));
       const rl = setmask.querySelector('#rebuildLocal');
       if (rl) rl.onclick = () => rebuildScope('local');
@@ -5027,7 +5016,7 @@
     setmask.classList.add('on');
     renderSettings();
     refreshScanStatus();
-    refreshScanCandidates();
+    if (!(state && state.authMode)) refreshScanCandidates();
   }
   setmask.addEventListener('click', e => { if (e.target === setmask) setmask.classList.remove('on'); });
   setmask.querySelector('#setClose').onclick = () => setmask.classList.remove('on');
@@ -5109,7 +5098,7 @@
         settings.autoplay = videoAutoplay;
         settings.rebuild = rebuild;
         const adminScan = !!(settings.scopeAvailable && settings.scopeAvailable.admin);
-        if (!adminScan) return;
+        if (!adminScan || (state && state.authMode)) return;  /* 商店版用飞牛授权目录，不写应用内扫描模式 */
         return fetch(API + 'scanmode', { method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ scanMode, hybridGroups,
             shareGroups: [], isolatedGroups: [], shareUsers: [], isolatedUsers: [] }) })
@@ -5423,6 +5412,8 @@
       const u = d.usb || {};
       const an = document.getElementById('authNotice');
       if (an) an.classList.toggle('on', !!d.needAuth);
+      const eh = document.getElementById('emptyHint');
+      if (eh && d.authMode) eh.textContent = '索引覆盖飞牛授权目录，结果实时返回';
       const rf = document.getElementById('refresh');
       if (rf && d.authMode) rf.title = '立即重建飞牛授权目录索引';
       if (lastUsbEnabled && !u.enabled && (u.message || '').indexOf('断开') >= 0) say(u.message);
@@ -5502,6 +5493,10 @@
     c.classList.add('on'); type = c.dataset.type || ''; cat = c.dataset.cat || ''; search();
   });
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && unavailModal && unavailModal.classList.contains('on')) {
+      unavailModal.classList.remove('on');
+      return;
+    }
     if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); q.select(); return; }
     if (e.key === 'Escape') { q.value=''; search(); q.focus(); return; }
     if (!items.length) return;
@@ -5530,7 +5525,8 @@
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
-      say('已开始全盘扫描');
+      const authStore = !!(state && state.authMode);
+      say(authStore ? '已开始重建飞牛授权目录索引' : '已开始全盘扫描');
       const started = Date.now();
       let seenBuild = false;
       const finish = (msg) => {
@@ -5546,7 +5542,8 @@
           const elapsed = Date.now() - started;
           const newScan = !d.building && baseLast !== null &&
                           typeof d.last_rebuild === 'number' && d.last_rebuild > baseLast;
-          if (!d.building && (seenBuild || newScan)) finish('全盘扫描完成');
+          if (!d.building && (seenBuild || newScan))
+            finish(authStore ? '飞牛授权目录索引重建完成' : '全盘扫描完成');
           else if (elapsed > 10000 && !d.building) finish('扫描请求已提交');
           else if (elapsed > 120000) finish('扫描仍在进行，可在状态栏查看');
         } catch (e) {}
