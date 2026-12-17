@@ -21,5 +21,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.36：商店版修复自动对账与增删数持久化、调颜色；原版固定 0.10.75。"""
+changelog                    = """0.11.37：商店版优化重建后搜索响应（stat 缓存、快照预热）；原版固定 0.10.75。"""
 checksum                     = @CHECKSUM@

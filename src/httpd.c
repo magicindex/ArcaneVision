@@ -28,6 +28,7 @@
 #include <sys/syscall.h>
 #include <mntent.h>
 #include <sys/xattr.h>
+#include <sys/mman.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <sys/socket.h>
@@ -267,6 +268,7 @@ static int usb_path_blocked(int uid, const char *p) {
 }
 static volatile uint64_t g_last_rebuild;
 static time_t g_last_scan_at;   /* 最近一次整次重建结束（含失败尝试），用于每日计划补扫 */
+static volatile uint64_t g_stat_gen;   /* 快照重建代数：搜索 stat 缓存据此失效 */
 /* 自动全盘扫描计划：mode 0=关 1=每天 2=每 N 小时 */
 typedef struct {
     int mode; int hour; int minute; int hours;       /* 普通间隔 */
@@ -1270,6 +1272,16 @@ static int has_submounts(const char *root) {
 }
 
 /* ---------- 构建 ---------- */
+/* 重建/启动后预热本地快照映射，降低随后搜索的缺页读盘 */
+static void warm_local_snapshots(void) {
+    pthread_rwlock_rdlock(&g_rw);
+    for (int i = 0; i < g_nvols_local; i++) {
+        if (g_vols[i].ok && g_vols[i].sn.map && g_vols[i].sn.map_len)
+            madvise(g_vols[i].sn.map, g_vols[i].sn.map_len, MADV_WILLNEED);
+    }
+    pthread_rwlock_unlock(&g_rw);
+}
+
 static void build_low_priority(void) {
     /* 后台构建让出 CPU；I/O 使用 idle 类，优先保证搜索/状态接口。 */
     setpriority(PRIO_PROCESS, 0, 19);
@@ -1471,6 +1483,7 @@ static int build_one(int vi, int verbose) {
     v->last_removed = d_removed;
     v->delta_valid = d_valid;
     dir_index_build(v);
+    __atomic_add_fetch(&g_stat_gen, 1, __ATOMIC_RELAXED);
     pthread_rwlock_unlock(&g_rw);
     return 0;
 }
@@ -2121,6 +2134,7 @@ static void *build_worker(void *arg) {
         pthread_mutex_unlock(&g_scan_policy_mu);
         if (m != XL_SCAN_SHARED) units_build_all();
     }
+    if (!g_stop && g_auth_mode) warm_local_snapshots();
     g_build_ms = now_ms() - g_build_start;
     g_last_rebuild = now_ms();
     g_last_scan_at = time(NULL);
@@ -3769,6 +3783,64 @@ done:
 
 /* 统计基线命中的唯一路径数。跨卷/符号链可能产生重复路径，total 必须与去重后的
  * 可遍历结果一致；否则 UI 会出现「已显示 1300 / 1403」且没有下一页。 */
+/* ---- 搜索路径 stat 缓存 ----
+ * 每次搜索要校验最多 5000 个候选路径（存在性/类型/大小/时间），
+ * 在 NAS 上这些 stat 可能是主要耗时。按线程缓存最近结果：
+ * 快照重建（generation 变化）或超过 3 秒自动失效。仅管理员请求使用。 */
+#define SC_SLOTS 4096
+typedef struct {
+    char    *path;
+    uint32_t hash;
+    uint32_t mode;
+    uint32_t uid, gid;
+    off_t    size;
+    time_t   mtime;
+    uint64_t gen;
+    uint64_t ts;
+    uint8_t  ok, used;
+} sc_ent;
+static _Thread_local sc_ent g_sc[SC_SLOTS];
+
+static int search_stat(const char *path, struct stat *st, int use_cache) {
+    if (!use_cache) return stat(path, st);
+    uint32_t h = (uint32_t)path_hash64(path);
+    uint64_t now = now_ms();
+    uint64_t gen = __atomic_load_n(&g_stat_gen, __ATOMIC_RELAXED);
+    size_t base = (size_t)h & (SC_SLOTS - 1);
+    sc_ent *slot = NULL;
+    for (int i = 0; i < 16; i++) {
+        sc_ent *e = &g_sc[(base + (size_t)i) & (SC_SLOTS - 1)];
+        if (!e->used) { slot = e; break; }
+        if (e->hash == h && e->path && !strcmp(e->path, path)) {
+            if (e->gen == gen && now - e->ts <= 3000) {
+                if (!e->ok) { errno = ENOENT; return -1; }
+                memset(st, 0, sizeof *st);
+                st->st_mode = (mode_t)e->mode; st->st_size = e->size; st->st_mtime = e->mtime;
+                st->st_uid = (uid_t)e->uid; st->st_gid = (gid_t)e->gid;
+                return 0;
+            }
+            slot = e;   /* 过期：原地覆盖 */
+            break;
+        }
+    }
+    int rc = stat(path, st);
+    if (slot) {
+        free(slot->path);
+        slot->path = strdup(path);
+        if (!slot->path) { slot->used = 0; return rc; }
+        slot->used = 1; slot->hash = h; slot->gen = gen; slot->ts = now;
+        slot->ok = rc == 0;
+        if (rc == 0) {
+            slot->mode = (uint32_t)st->st_mode;
+            slot->size = st->st_size;
+            slot->mtime = st->st_mtime;
+            slot->uid = (uint32_t)st->st_uid;
+            slot->gid = (uint32_t)st->st_gid;
+        }
+    }
+    return rc;
+}
+
 static size_t unique_ref_paths(const ref_t *refs, size_t nref, int uid, int admin,
                                char paths[][512], int nsc, const query_route_t *route) {
     if (!refs || !nref) return 0;
@@ -3786,7 +3858,7 @@ static size_t unique_ref_paths(const ref_t *refs, size_t nref, int uid, int admi
         vol_t *rv = remote_vol_for_path(path);
         int remote_ok = rv && remote_volume_allows(uid, admin, rv);
         struct stat st;
-        if (stat(path, &st) != 0) { c_stat++; continue; }
+        if (search_stat(path, &st, admin) != 0) { c_stat++; continue; }
         int is_dir = S_ISDIR(st.st_mode);
         if (uid >= 0) {
             char pd[8192];
@@ -4134,7 +4206,7 @@ static void handle_search(sbuf *out, const char *qs, int uid, int admin) {
         }
         {
             struct stat lst;
-            int have = stat(path, &lst) == 0;
+            int have = search_stat(path, &lst, admin) == 0;
             /* 索引可能短时间保留已删除/已卸载路径；不要把它们当搜索结果返回 */
             if (!have) continue;
             if (is_dir && !S_ISDIR(lst.st_mode)) continue;
@@ -8177,6 +8249,7 @@ int httpd_serve(const xl_svc_opts *o) {
     }
     if (g_auth_mode) g_auth_required = (g_nvols == 0);
     g_nvols_local = g_nvols;
+    if (g_auth_mode && g_nvols_local) warm_local_snapshots();
     if (!g_auth_mode) {
         team_add_volumes();
         remote_cfg_load();

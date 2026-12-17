@@ -22,5 +22,5 @@ desktop_applaunchname        = xuanlan.main
 service_port                 = @PORT@
 checkport                    = false
 disable_authorization_path   = false
-changelog                    = """0.11.36：检查修复自动对账（每日补扫、设置回写、空目录重试）；增删数重启保留；+ 绿色、− 红色、0 常规色。"""
+changelog                    = """0.11.37：优化重建索引后的检索响应：搜索路径 stat 缓存（重建后失效）、快照页预热；并说明重建后耗时的原因。"""
 checksum                     = @CHECKSUM@
