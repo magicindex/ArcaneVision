@@ -155,6 +155,8 @@ typedef struct {
     uint64_t records;
     uint64_t built_at;
     uint64_t build_ms;
+    int      last_failed;         /* 最近一次重建是否失败 */
+    char     last_err[160];       /* 最近一次重建失败原因 */
     /* 目录子项索引：parent -> 子记录链表，避免每次列目录扫全量记录 */
     uint32_t *dir_head;
     uint32_t *dir_next;
@@ -1261,6 +1263,14 @@ static void build_low_priority(void) {
 #endif
 }
 
+/* 记录单个卷最近一次重建失败原因（状态接口与设置页据此标红「不可用」） */
+static void vol_mark_failed(vol_t *v, const char *why) {
+    pthread_rwlock_wrlock(&g_rw);
+    v->last_failed = 1;
+    snprintf(v->last_err, sizeof v->last_err, "%s", why ? why : "");
+    pthread_rwlock_unlock(&g_rw);
+}
+
 static int build_one(int vi, int verbose) {
     vol_t *v = &g_vols[vi];
     xl_store st;
@@ -1297,6 +1307,7 @@ static int build_one(int vi, int verbose) {
     if (rc < 0 && st.n < 2) {
         snprintf(g_err, sizeof(g_err), "%s: 无法读取", v->root);
         store_free(&st);
+        vol_mark_failed(v, "无法读取");
         return -1;
     }
     store_shrink(&st);
@@ -1308,18 +1319,22 @@ static int build_one(int vi, int verbose) {
 
     char tmp[1100];
     if (snprintf(tmp, sizeof(tmp), "%s.tmp", v->file) >= (int)sizeof(tmp)) {
-        store_free(&st); index_free(&ix); return -1;
+        store_free(&st); index_free(&ix);
+        vol_mark_failed(v, "索引路径过长");
+        return -1;
     }
     if (snapshot_save(tmp, &st, &ix, v->root, scan_ms) < 0) {
         snprintf(g_err, sizeof(g_err), "%s: 写快照失败", v->root);
         unlink(tmp);
         store_free(&st); index_free(&ix);
+        vol_mark_failed(v, "写快照失败");
         return -1;
     }
     if (rename(tmp, v->file) != 0) {
         snprintf(g_err, sizeof(g_err), "%s: 替换快照失败: %s", v->root, strerror(errno));
         unlink(tmp);
         store_free(&st); index_free(&ix);
+        vol_mark_failed(v, "替换快照失败");
         return -1;
     }
     store_free(&st);
@@ -1328,6 +1343,7 @@ static int build_one(int vi, int verbose) {
     xl_snap ns;
     if (snapshot_open(v->file, &ns) < 0) {
         snprintf(g_err, sizeof(g_err), "%s: 快照打开失败", v->root);
+        vol_mark_failed(v, "快照打开失败");
         return -1;
     }
     pthread_rwlock_wrlock(&g_rw);
@@ -1337,6 +1353,8 @@ static int build_one(int vi, int verbose) {
     v->records = ns.h.rec_count;
     v->built_at = (uint64_t)time(NULL);
     v->build_ms = now_ms() - t0;
+    v->last_failed = 0;
+    v->last_err[0] = 0;
     dir_index_build(v);
     pthread_rwlock_unlock(&g_rw);
     return 0;
@@ -1995,9 +2013,11 @@ static void *build_worker(void *arg) {
 }
 
 static void request_rebuild_all(void) {
-    g_pending_team_rebuild = 1;
-    g_pending_usb_rebuild = 1;
-    g_pending_remote_rebuild = 1;
+    if (!g_auth_mode) {
+        g_pending_team_rebuild = 1;
+        g_pending_usb_rebuild = 1;
+        g_pending_remote_rebuild = 1;
+    }
     start_build();
 }
 
@@ -6014,7 +6034,7 @@ static void handle_status(sbuf *out) {
         if (i) sb_puts(out, ",");
         sb_puts(out, "{\"root\":\"");
         sb_json(out, v->root, strlen(v->root));
-        sb_printf(out, "\",\"ok\":%s,\"read\":%s,\"write\":%s,\"state\":\"%s\",\"records\":%llu,\"built_at\":%llu,\"build_ms\":%llu,\"building\":%s,\"usb\":%s}",
+        sb_printf(out, "\",\"ok\":%s,\"read\":%s,\"write\":%s,\"state\":\"%s\",\"records\":%llu,\"built_at\":%llu,\"build_ms\":%llu,\"building\":%s,\"usb\":%s,\"failed\":%s",
                   v->ok ? "true" : "false",
                   access(v->root, R_OK) == 0 ? "true" : "false",
                   access(v->root, W_OK) == 0 ? "true" : "false",
@@ -6024,7 +6044,11 @@ static void handle_status(sbuf *out) {
                   (unsigned long long)v->build_ms,
                   v->usb ? (v->building ? "true" : "false")
                          : ((g_building && cur_vol == i) ? "true" : "false"),
-                  v->usb ? "true" : "false");
+                  v->usb ? "true" : "false",
+                  v->last_failed ? "true" : "false");
+        sb_puts(out, ",\"error\":\"");
+        sb_json(out, v->last_err, strlen(v->last_err));
+        sb_puts(out, "\"}");
     }
     pthread_rwlock_unlock(&g_rw);
     sb_printf(out, "],\"scanStats\":{\"local\":{\"records\":%llu,\"ms\":%llu,\"at\":%llu,\"volumes\":%d,\"building\":%s},"

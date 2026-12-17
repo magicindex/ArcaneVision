@@ -585,6 +585,8 @@
   .setbox .hint{font-size:12px;color:#6e7f9f;line-height:1.7;margin-top:6px}
   .setbox .ok{color:#59d3c8}
   .setbox .bad{color:#e2896a}
+  #stext.clickable{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+  #authLocalList .hint.bad{color:#f87171}
   .setbox .admrow{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#a9bad6;margin:2px 0 8px}
   .setbox .admrow input{accent-color:#3ec7b8}
   .setbox .rbline{display:flex;align-items:center;gap:10px;font-size:12.5px;color:#a9bad6;margin:6px 0}
@@ -749,6 +751,7 @@
   html[data-theme="light"] .setbox .hint2{color:#8794a8}
   html[data-theme="light"] .setbox .ok{color:#0f9c8c}
   html[data-theme="light"] .setbox .bad{color:#b4532a}
+  html[data-theme="light"] #authLocalList .hint.bad{color:#dc2626}
   html[data-theme="light"] .setbox .admrow,html[data-theme="light"] .setbox .rbline{color:#33415a}
   html[data-theme="light"] .setbox .rbline select,html[data-theme="light"] .setbox .rbline input{background:#fff;color:#1f2c44;border-color:rgba(15,23,42,.16)}
   html[data-theme="light"] .setbox .tag{color:#0b6b60;border-color:rgba(15,156,140,.4)}
@@ -4501,6 +4504,22 @@
       };
     }).catch(() => { box.innerHTML = '<div class="hint">无法读取远程挂载</div>'; });
   }
+  /* 商店版飞牛授权目录列表；失效目录标红并标注「不可用」，状态轮询时也会刷新 */
+  function renderAuthList(vols){
+    const list = setmask.querySelector('#authLocalList');
+    if (!list) return;
+    list.innerHTML = ((vols || []).length ? vols.map(v => {
+      const bad = !v.ok || !v.read || v.failed;
+      const tail = bad
+        ? '不可用' + (v.failed && v.error ? '（' + esc(String(v.error)) + '）' : '')
+        : (v.state === 'building' ? '索引中' : (v.records || 0).toLocaleString() + ' 条');
+      return '<div class="hint' + (bad ? ' bad' : '') + '">' + esc(v.root) +
+        ' · ' + (v.read ? '可读' : '不可读') + (v.write ? '/可写' : '/只读') +
+        ' · ' + tail + '</div>';
+    }).join('')
+      : '<div class="hint">尚未检测到飞牛授权目录。</div>');
+  }
+
   function renderSettings(){
     const oiSel = setmask.querySelector('#openIn');
     if (oiSel) oiSel.value = openIn;
@@ -4575,11 +4594,7 @@
             list.className = 'scanlist';
             hint.parentNode.insertBefore(list, hint.nextSibling);
           }
-          list.innerHTML = (vols.length ? vols.map(v => '<div class="hint">' + esc(v.root) +
-            ' · ' + (v.read ? '可读' : '不可读') + (v.write ? '/可写' : '/只读') +
-            ' · ' + (v.state === 'building' ? '索引中' : v.ok ? (v.records || 0).toLocaleString() + ' 条' : '不可用') +
-            '</div>').join('')
-            : '<div class="hint">尚未检测到飞牛授权目录。</div>');
+          renderAuthList(vols);
         }
       }
       const sm = setmask.querySelector('#scanMode');
@@ -5352,6 +5367,42 @@
   }
   window.addEventListener('scroll', maybeLoadOnScroll, {passive:true});
 
+  /* 商店版：顶部状态不可用时，点击顶部提示列出失效的授权目录及原因 */
+  function badReason(v){
+    const parts = [];
+    if (!v.read) parts.push('不可读（权限不足或目录不存在）');
+    if (v.failed) parts.push('上次扫描失败' + (v.error ? '：' + v.error : ''));
+    if (!v.ok) parts.push('尚未建立索引');
+    return parts.length ? parts.join('；') : '不可用';
+  }
+  let unavailModal = null;
+  function showUnavailable(vols){
+    if (!unavailModal) {
+      unavailModal = document.createElement('div');
+      unavailModal.className = 'modal';
+      unavailModal.innerHTML = '<div class="box"><div class="mh"><b>不可用的授权目录</b>' +
+        '<span class="sp"></span><button class="plain" type="button" data-a="close">关闭</button></div>' +
+        '<div class="mb" id="unavailBody"></div></div>';
+      document.body.appendChild(unavailModal);
+      unavailModal.addEventListener('click', e => {
+        if (e.target === unavailModal ||
+            (e.target.dataset && e.target.dataset.a === 'close'))
+          unavailModal.classList.remove('on');
+      });
+    }
+    const body = unavailModal.querySelector('#unavailBody');
+    unavailModal.querySelector('.mh b').textContent = '不可用的授权目录（' + vols.length + '）';
+    body.innerHTML = vols.length ? vols.map(v =>
+      '<div class="mi" style="cursor:default;align-items:flex-start">' +
+      '<div style="flex:1;min-width:0">' +
+      '<div style="color:#f87171;word-break:break-all">' + esc(String(v.root)) + '</div>' +
+      '<div class="p" style="white-space:normal">' + esc(badReason(v)) +
+      (v.failed && v.ok ? '；已保留上次索引 ' + (v.records || 0).toLocaleString() + ' 条' : '') +
+      '</div></div></div>').join('')
+      : '<div class="hint" style="padding:10px">没有不可用的目录</div>';
+    unavailModal.classList.add('on');
+  }
+
   let lastUsbEnabled = false;
   function status(){
     const rd = document.getElementById('restartDot');
@@ -5361,8 +5412,13 @@
     }).then(d=>{
       if (rd) rd.classList.add('on');
       state = d;
-      /* 设置页打开时跟随 2 秒轮询刷新扫描统计（时间/耗时/结果） */
-      if (setmask.classList.contains('on')) { scanStatus = d; renderScanStats(); }
+      stext.classList.remove('clickable');
+      stext.onclick = null;
+      /* 设置页打开时跟随 2 秒轮询刷新扫描统计（时间/耗时/结果）与失效目录标注 */
+      if (setmask.classList.contains('on')) {
+        scanStatus = d; renderScanStats();
+        if (d.authMode) renderAuthList(d.volumes || []);
+      }
       const recs = d.records || 0;
       const u = d.usb || {};
       const an = document.getElementById('authNotice');
@@ -5402,11 +5458,27 @@
         }
         prog.classList.remove('hide');
         avatarState('busy');
-      } else if (d.state === 'degraded') {
+      } else if (d.state === 'degraded' ||
+                 (d.authMode && (d.volumes || []).some(v => !v.ok || !v.read || v.failed))) {
         dot.className = 'dot bad';
-        const bad = (d.volumes || []).filter(v => !v.ok).map(v => v.root.replace(/^\/vol/, '卷'));
-        stext.textContent = '部分卷不可用' + (bad.length ? '（' + bad.join('、') + '）' : '');
-        stext.title = (d.error ? d.error + '\n' : '') + (d.volumes || []).map(v => v.root + ' · ' + (v.ok ? v.records + ' 条' : '不可用')).join('\n');
+        const authBad = d.authMode
+          ? (d.volumes || []).filter(v => !v.ok || !v.read || v.failed)
+          : (d.volumes || []).filter(v => !v.ok);
+        if (d.authMode) {
+          /* 商店版：显示失效数量，点击展开不可用目录列表 */
+          stext.textContent = '部分卷不可用' + (authBad.length ? '（' + authBad.length + ' 个）' : '');
+          if (authBad.length) {
+            stext.classList.add('clickable');
+            stext.onclick = () => showUnavailable(authBad);
+          }
+        } else {
+          const bad = authBad.map(v => v.root.replace(/^\/vol/, '卷'));
+          stext.textContent = '部分卷不可用' + (bad.length ? '（' + bad.join('、') + '）' : '');
+        }
+        stext.title = (d.error ? d.error + '\n' : '') +
+          (d.authMode
+            ? authBad.map(v => v.root + ' · ' + badReason(v)).join('\n')
+            : (d.volumes || []).map(v => v.root + ' · ' + (v.ok ? v.records + ' 条' : '不可用')).join('\n'));
         prog.classList.add('hide');
         avatarState('bad');
       } else {
