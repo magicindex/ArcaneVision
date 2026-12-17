@@ -269,6 +269,7 @@ static int usb_path_blocked(int uid, const char *p) {
 static volatile uint64_t g_last_rebuild;
 static time_t g_last_scan_at;   /* 最近一次整次重建结束（含失败尝试），用于每日计划补扫 */
 static volatile uint64_t g_stat_gen;   /* 快照重建代数：搜索 stat 缓存据此失效 */
+static volatile int g_starting;        /* 启动中：先监听、后加载卷，期间 API 返回 503 starting */
 /* 自动全盘扫描计划：mode 0=关 1=每天 2=每 N 小时 */
 typedef struct {
     int mode; int hour; int minute; int hours;       /* 普通间隔 */
@@ -6886,8 +6887,11 @@ static void handle_client(int fd) {
         fprintf(stderr, "xuanlan serve: %s admin=%d qs=%s\n", pathonly, admin, qs);
     }
 
-    /* fail-closed：/api 下没有可信身份一律 401（静态 UI 与 /healthz 除外） */
-    if (!strncmp(pathonly, "/api/", 5) && uid < 0) {
+    /* 启动中：静态页先可用，API 返回 503，由前端显示「正在启动…」并重试 */
+    if (__atomic_load_n(&g_starting, __ATOMIC_ACQUIRE) && !strncmp(pathonly, "/api/", 5)) {
+        code = 503;
+        sb_puts(&body, "{\"error\":\"starting\"}");
+    } else if (!strncmp(pathonly, "/api/", 5) && uid < 0) {
         code = 401;
         sb_puts(&body, "{\"error\":\"authentication required\"}");
     } else if (!strcmp(pathonly, "/api/search")) {
@@ -8105,78 +8109,14 @@ static int auth_shared_roots(char paths[][PATH_MAX], int max) {
     return cnt;
 }
 
-int httpd_serve(const xl_svc_opts *o) {
-    detect_transcode();
-    {
-        /* 统一网关前缀：优先 XL_GW_PREFIX（商店版用去点号的名字），否则按安装目录名 */
-        const char *gp = getenv("XL_GW_PREFIX");
-        if (gp && *gp && strlen(gp) < sizeof g_gw_prefix) {
-            snprintf(g_gw_prefix, sizeof g_gw_prefix, "%s", gp);
-            g_gw_prefix_len = strlen(g_gw_prefix);
-        } else {
-            const char *ad = getenv("TRIM_APPDEST");
-            const char *base = NULL;
-            if (ad && *ad) {
-                base = strrchr(ad, '/');
-                base = base ? base + 1 : ad;
-            }
-            if (base && *base && strlen(base) + 6 < sizeof g_gw_prefix) {
-                snprintf(g_gw_prefix, sizeof g_gw_prefix, "/app/%s", base);
-                g_gw_prefix_len = strlen(g_gw_prefix);
-            }
-        }
-    }
-    {
-        struct passwd *pw = getpwnam("www-data");
-        if (pw) { g_www_uid = pw->pw_uid; g_www_gid = pw->pw_gid; }
-    }
-    const char *acl_env = getenv("XL_ACL_UID");
-    g_acl_uid = acl_env ? atoi(acl_env) : -1;
-    g_ui_dir = o->ui_dir;
-    snprintf(g_idx_dir, sizeof(g_idx_dir), "%s", o->idx_dir);
-    /* 严格模式：默认开启；settings.json 里可关闭 */
-    {
-        char sp[1200];
-        settings_path(sp, sizeof sp);
-        FILE *f = fopen(sp, "r");
-        if (f) {
-            char b[8192];
-            size_t n = fread(b, 1, sizeof b - 1, f);
-            b[n] = 0;
-            fclose(f);
-            perm_set_strict_home(json_bool_def(b, "\"strictHome\"", 1));
-            g_local_enabled = json_bool_def(b, "\"localEnabled\"", 1);
-            g_team_enabled = json_bool_def(b, "\"teamEnabled\"", 1);
-            g_search_multi = json_bool_def(b, "\"searchMulti\"", 1);
-            g_search_all = json_bool_def(b, "\"searchMatchAll\"", 1);
-            g_search_case = json_bool_def(b, "\"searchCaseSensitive\"", 0);
-            g_search_ordered = json_bool_def(b, "\"searchOrdered\"", 0);
-            g_autoplay = json_bool_def(b, "\"autoplay\"", 1);
-            json_str(b, "\"searchSeparator\"", g_search_sep, sizeof g_search_sep, "comma");
-            if (strcmp(g_search_sep, "space") && strcmp(g_search_sep, "comma") && strcmp(g_search_sep, "line"))
-                snprintf(g_search_sep, sizeof g_search_sep, "space");
-        }
-    }
-    snprintf(g_trash, sizeof(g_trash), "%s/trash", g_idx_dir);
-    mkdir(g_trash, 0755);
-    mkdir(o->idx_dir, 0755);
-    {
-        char uerr[256];
-        if (xl_units_init(o->idx_dir, uerr, sizeof uerr) < 0)
-            fprintf(stderr, "xuanlan serve: units 布局: %s\n", uerr);
-    }
-    scan_policy_refresh();
-    unit_jobs_refresh();
-    scan_set_include_team(0);
-    if (o->sock_path[0] && probe_existing(o->sock_path)) {
-        if (o->no_tcp || tcp_alive(o->port)) {
-            fprintf(stderr, "xuanlan serve: 已有实例在 %s 上响应，本次退出\n", o->sock_path);
-            return 0;
-        }
-        fprintf(stderr, "xuanlan serve: %s 有实例但端口 %d 无响应，接管\n", o->sock_path, o->port);
-        unlink(o->sock_path);
-    }
+static const xl_svc_opts *g_svc_opts;
 
+/* 启动加载线程：等监听就绪后加载授权目录/卷与配置；期间 API 返回 503 starting，
+   页面可立即打开并显示「正在启动…」。 */
+static void *startup_loader_thread(void *arg) {
+    (void)arg;
+    const xl_svc_opts *o = g_svc_opts;
+    uint64_t st0 = now_ms();
     /* 挂载点列表：root 版用自动探测的卷；商店版（包用户）用管理员授权目录 */
     g_nvols = 0;
     g_auth_mode = geteuid() != 0;
@@ -8249,7 +8189,6 @@ int httpd_serve(const xl_svc_opts *o) {
     }
     if (g_auth_mode) g_auth_required = (g_nvols == 0);
     g_nvols_local = g_nvols;
-    if (g_auth_mode && g_nvols_local) warm_local_snapshots();
     if (!g_auth_mode) {
         team_add_volumes();
         remote_cfg_load();
@@ -8258,44 +8197,16 @@ int httpd_serve(const xl_svc_opts *o) {
     if (!g_nvols) {
         if (!g_auth_mode) {
             fprintf(stderr, "xuanlan serve: 没有挂载点\n");
-            return 2;
+            __atomic_store_n(&g_starting, 0, __ATOMIC_RELEASE);
+            g_stop = 1;
+            return NULL;
         }
         fprintf(stderr, "xuanlan serve: 尚未授权索引目录，等待管理员在应用中心授权后重启\n");
     }
 
-    signal(SIGPIPE, SIG_IGN);
-    signal(SIGTERM, on_signal);
-    signal(SIGINT, on_signal);
-
-    /* 分块转码监控线程：照看 HLS 子进程并合并播放列表 */
-    if (hls_sup_start() != 0)
-        fprintf(stderr, "xuanlan serve: HLS 监控线程启动失败\n");
-
-    for (int i = 0; i < N_WORKERS; i++) {
-        pthread_t th;
-        pthread_create(&th, NULL, worker, NULL);
-        pthread_detach(th);
-    }
-
-    int ls[2];
-    int nls = 0;
-    int unix_slot = -1;
-    if (!o->no_tcp) {
-        ls[nls] = listen_tcp(o->bind_addr, o->port);
-        if (ls[nls] < 0) fprintf(stderr, "xuanlan serve: TCP %s:%d 绑定失败: %s\n",
-                                 o->bind_addr, o->port, strerror(errno));
-        else nls++;
-    }
-    if (o->sock_path[0]) {
-        ls[nls] = listen_unix(o->sock_path);
-        if (ls[nls] < 0) fprintf(stderr, "xuanlan serve: socket %s 失败: %s\n",
-                                 o->sock_path, strerror(errno));
-        else { unix_slot = nls; nls++; }
-    }
-    if (!nls) return 1;
     if (unit_writer_start() == 0) live_set_event_cb(unit_event_cb, NULL);
     if (unit_repair_start() != 0) fprintf(stderr, "xuanlan: unit repair 线程启动失败\n");
-    fprintf(stderr, "xuanlan serve: %d 个监听, %d 个卷, 索引目录 %s\n", nls, g_nvols, o->idx_dir);
+    fprintf(stderr, "xuanlan serve: %d 个卷, 索引目录 %s\n", g_nvols, o->idx_dir);
 
     g_last_rebuild = now_ms();
     {
@@ -8340,7 +8251,125 @@ int httpd_serve(const xl_svc_opts *o) {
         if (!(g_vols[i].sn.h.flags & XL_HDR_SCAN_RULES)) need_build = 1;
     }
     if (need_build) start_build();
+    fprintf(stderr, "xuanlan serve: 启动加载完成 %.2fs\n", (now_ms() - st0) / 1000.0);
+    __atomic_store_n(&g_starting, 0, __ATOMIC_RELEASE);
+    return NULL;
+}
 
+int httpd_serve(const xl_svc_opts *o) {
+    detect_transcode();
+    {
+        /* 统一网关前缀：优先 XL_GW_PREFIX（商店版用去点号的名字），否则按安装目录名 */
+        const char *gp = getenv("XL_GW_PREFIX");
+        if (gp && *gp && strlen(gp) < sizeof g_gw_prefix) {
+            snprintf(g_gw_prefix, sizeof g_gw_prefix, "%s", gp);
+            g_gw_prefix_len = strlen(g_gw_prefix);
+        } else {
+            const char *ad = getenv("TRIM_APPDEST");
+            const char *base = NULL;
+            if (ad && *ad) {
+                base = strrchr(ad, '/');
+                base = base ? base + 1 : ad;
+            }
+            if (base && *base && strlen(base) + 6 < sizeof g_gw_prefix) {
+                snprintf(g_gw_prefix, sizeof g_gw_prefix, "/app/%s", base);
+                g_gw_prefix_len = strlen(g_gw_prefix);
+            }
+        }
+    }
+    {
+        struct passwd *pw = getpwnam("www-data");
+        if (pw) { g_www_uid = pw->pw_uid; g_www_gid = pw->pw_gid; }
+    }
+    const char *acl_env = getenv("XL_ACL_UID");
+    g_acl_uid = acl_env ? atoi(acl_env) : -1;
+    g_ui_dir = o->ui_dir;
+    snprintf(g_idx_dir, sizeof(g_idx_dir), "%s", o->idx_dir);
+    /* 严格模式：默认开启；settings.json 里可关闭 */
+    {
+        char sp[1200];
+        settings_path(sp, sizeof sp);
+        FILE *f = fopen(sp, "r");
+        if (f) {
+            char b[8192];
+            size_t n = fread(b, 1, sizeof b - 1, f);
+            b[n] = 0;
+            fclose(f);
+            perm_set_strict_home(json_bool_def(b, "\"strictHome\"", 1));
+            g_local_enabled = json_bool_def(b, "\"localEnabled\"", 1);
+            g_team_enabled = json_bool_def(b, "\"teamEnabled\"", 1);
+            g_search_multi = json_bool_def(b, "\"searchMulti\"", 1);
+            g_search_all = json_bool_def(b, "\"searchMatchAll\"", 1);
+            g_search_case = json_bool_def(b, "\"searchCaseSensitive\"", 0);
+            g_search_ordered = json_bool_def(b, "\"searchOrdered\"", 0);
+            g_autoplay = json_bool_def(b, "\"autoplay\"", 1);
+            json_str(b, "\"searchSeparator\"", g_search_sep, sizeof g_search_sep, "comma");
+            if (strcmp(g_search_sep, "space") && strcmp(g_search_sep, "comma") && strcmp(g_search_sep, "line"))
+                snprintf(g_search_sep, sizeof g_search_sep, "space");
+        }
+    }
+    snprintf(g_trash, sizeof(g_trash), "%s/trash", g_idx_dir);
+    mkdir(g_trash, 0755);
+    mkdir(o->idx_dir, 0755);
+    {
+        char uerr[256];
+        if (xl_units_init(o->idx_dir, uerr, sizeof uerr) < 0)
+            fprintf(stderr, "xuanlan serve: units 布局: %s\n", uerr);
+    }
+    scan_policy_refresh();
+    unit_jobs_refresh();
+    scan_set_include_team(0);
+    if (o->sock_path[0] && probe_existing(o->sock_path)) {
+        if (o->no_tcp || tcp_alive(o->port)) {
+            fprintf(stderr, "xuanlan serve: 已有实例在 %s 上响应，本次退出\n", o->sock_path);
+            return 0;
+        }
+        fprintf(stderr, "xuanlan serve: %s 有实例但端口 %d 无响应，接管\n", o->sock_path, o->port);
+        unlink(o->sock_path);
+    }
+
+    g_starting = 1;
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, on_signal);
+    signal(SIGINT, on_signal);
+
+    /* 分块转码监控线程：照看 HLS 子进程并合并播放列表 */
+    if (hls_sup_start() != 0)
+        fprintf(stderr, "xuanlan serve: HLS 监控线程启动失败\n");
+
+    for (int i = 0; i < N_WORKERS; i++) {
+        pthread_t th;
+        pthread_create(&th, NULL, worker, NULL);
+        pthread_detach(th);
+    }
+
+    int ls[2];
+    int nls = 0;
+    int unix_slot = -1;
+    if (!o->no_tcp) {
+        ls[nls] = listen_tcp(o->bind_addr, o->port);
+        if (ls[nls] < 0) fprintf(stderr, "xuanlan serve: TCP %s:%d 绑定失败: %s\n",
+                                 o->bind_addr, o->port, strerror(errno));
+        else nls++;
+    }
+    if (o->sock_path[0]) {
+        ls[nls] = listen_unix(o->sock_path);
+        if (ls[nls] < 0) fprintf(stderr, "xuanlan serve: socket %s 失败: %s\n",
+                                 o->sock_path, strerror(errno));
+        else { unix_slot = nls; nls++; }
+    }
+    if (!nls) { g_starting = 0; return 1; }
+
+
+    /* 卷由后台线程加载：主线程立刻进入 accept 循环，页面先可用、API 显示启动中 */
+    g_svc_opts = o;
+    {
+        pthread_t th;
+        if (pthread_create(&th, NULL, startup_loader_thread, NULL) != 0)
+            startup_loader_thread(NULL);
+        else
+            pthread_detach(th);
+    }
     struct pollfd pfd[2];
     for (int i = 0; i < nls; i++) { pfd[i].fd = ls[i]; pfd[i].events = POLLIN; }
 

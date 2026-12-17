@@ -5419,13 +5419,20 @@
   }
 
   let lastUsbEnabled = false;
+  let bootPending = false;
   function status(){
     const rd = document.getElementById('restartDot');
     fetch(API + 'status').then(r=>{
+      if (r.status === 503) { const e = new Error('starting'); e.starting = true; throw e; }
       if (!r.ok) throw new Error('auth');
       return r.json();
     }).then(d=>{
       if (rd) rd.classList.add('on');
+      if (bootPending) {
+        /* 服务刚完成启动：重新读取之前失败/被拒的设置请求 */
+        bootPending = false;
+        try { loadSettings(); } catch (e) {}
+      }
       state = d;
       stext.classList.remove('clickable');
       stext.onclick = null;
@@ -5502,7 +5509,18 @@
         dot.className = 'dot'; stext.textContent = '就绪'; prog.classList.add('hide');
         avatarState('ok');
       }
-    }).catch(()=>{ if (rd) rd.classList.remove('on'); dot.className='dot bad'; stext.textContent='未登录/认证失败'; avatarState('bad'); });
+    }).catch(e=>{
+      if (e && e.starting) {
+        bootPending = true;
+        if (rd) rd.classList.remove('on');
+        dot.className = 'dot busy';
+        stext.textContent = '正在启动…';
+        avatarState('busy');
+        setTimeout(status, 500);
+        return;
+      }
+      if (rd) rd.classList.remove('on'); dot.className='dot bad'; stext.textContent='未登录/认证失败'; avatarState('bad');
+    });
   }
 
   const qclear = document.getElementById('qclear');
